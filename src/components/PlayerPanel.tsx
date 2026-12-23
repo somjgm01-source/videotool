@@ -11,6 +11,7 @@ type Props = {
   onRemove: (playerId: string) => void;
   relocatingId: string | null;
   onFindAgain: (playerId: string) => void;
+  onCorrect: (playerId: string) => void;
   onCancelFollow: (playerId: string) => void;
 };
 
@@ -22,12 +23,13 @@ export default function PlayerPanel({
   onRemove,
   relocatingId,
   onFindAgain,
+  onCorrect,
   onCancelFollow,
 }: Props) {
   return (
     <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
       <h2 className="text-sm font-semibold text-slate-100">Players</h2>
-      <p className="mt-0.5 text-xs text-slate-500">Each halo follows the player it was placed on. Drag one to correct it.</p>
+      <p className="mt-0.5 text-xs text-slate-500">Each halo follows the player it was placed on. If it jumps to someone else, pause there and choose Wrong player.</p>
 
       {players.length === 0 ? (
         <p className="mt-5 text-sm text-slate-500">
@@ -102,13 +104,25 @@ export default function PlayerPanel({
                 </select>
               </div>
 
-              <button
-                type="button"
-                onClick={() => onSeek(player.t)}
-                className="mt-3 font-mono text-xs text-emerald-400 transition hover:text-emerald-300"
-              >
-                Shown from {formatClock(player.t)}
-              </button>
+              <div className="mt-3 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => onSeek(player.t)}
+                  className="font-mono text-xs text-emerald-400 transition hover:text-emerald-300"
+                >
+                  Shown from {formatClock(player.t)}
+                </button>
+                {!(player.id in following) && (
+                  <button
+                    type="button"
+                    onClick={() => onCorrect(player.id)}
+                    disabled={relocatingId === player.id}
+                    className="rounded-md border border-slate-700 px-2 py-1 text-xs text-slate-300 transition hover:bg-slate-800 hover:text-slate-100 disabled:cursor-default disabled:opacity-70"
+                  >
+                    {relocatingId === player.id && player.lostAt === undefined ? 'Click them on the video' : 'Wrong player'}
+                  </button>
+                )}
+              </div>
 
               {player.lostAt !== undefined && (
                 <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2">
