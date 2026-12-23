@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import { Clock, Film, Loader2, Trash2, Upload } from 'lucide-react';
-import { deleteClip, listClips, uploadClip, type Clip } from '@/lib/clips';
+import { deleteClip, listClips, STORAGE_NOTE, uploadClip, type Clip } from '@/lib/clips';
 import { errorMessage, formatBytes, formatClock } from '@/lib/format';
 import { MAX_CLIP_SECONDS } from '@/types';
 
@@ -15,6 +15,7 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   async function refresh() {
@@ -54,7 +55,7 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
   }
 
   async function handleDelete(clip: Clip) {
-    if (!window.confirm(`Delete "${clip.name}" and its analysis? This cannot be undone.`)) return;
+    setConfirmingId(null);
     try {
       await deleteClip(clip);
       setClips((previous) => previous.filter((item) => item.id !== clip.id));
@@ -89,9 +90,10 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
           )}
         </div>
         <p className="mt-4 text-sm font-medium text-slate-200">
-          {uploading ? 'Uploading your clip...' : 'Drag a video here, or choose a file'}
+          {uploading ? STORAGE_NOTE ? 'Adding your clip...' : 'Uploading your clip...' : 'Drag a video here, or choose a file'}
         </p>
         <p className="mt-1 text-xs text-slate-500">MP4, MOV or WebM, up to {MAX_CLIP_SECONDS} seconds</p>
+        {STORAGE_NOTE && <p className="mt-1 text-xs text-slate-500">{STORAGE_NOTE}</p>}
         <button
           type="button"
           disabled={uploading}
@@ -135,7 +137,7 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void handleDelete(clip)}
+                  onClick={() => setConfirmingId(clip.id)}
                   aria-label={`Delete ${clip.name}`}
                   className="rounded-lg p-2 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-300"
                 >
@@ -149,13 +151,35 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                 {formatClock(clip.duration_seconds)} · {formatBytes(clip.file_size_bytes)} · {clip.width}x{clip.height}
               </p>
-              <button
-                type="button"
-                onClick={() => onOpen(clip)}
-                className="mt-5 w-full rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-white"
-              >
-                Open analysis
-              </button>
+              {confirmingId === clip.id ? (
+                <div className="mt-5" role="alert">
+                  <p className="text-xs text-rose-200">Delete this clip and its analysis? This cannot be undone.</p>
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(clip)}
+                      className="flex-1 rounded-lg bg-rose-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-400"
+                    >
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingId(null)}
+                      className="flex-1 rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 transition hover:bg-slate-800"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onOpen(clip)}
+                  className="mt-5 w-full rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-white"
+                >
+                  Open analysis
+                </button>
+              )}
             </li>
           ))}
         </ul>

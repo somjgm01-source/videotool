@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { CheckCircle2, Download, Loader2, X } from 'lucide-react';
 import type { ExportResult } from '@/lib/exportVideo';
 import { errorMessage } from '@/lib/format';
+import { saveFile } from '@/lib/saveFile';
 
 type Props = {
   clipName: string;
@@ -16,14 +17,7 @@ export default function ExportDialog({ clipName, onClose, onExport }: Props) {
   const [status, setStatus] = useState<Status>('idle');
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [download, setDownload] = useState<{ url: string; filename: string; isWebm: boolean } | null>(null);
-  const downloadUrl = useRef<string | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (downloadUrl.current) URL.revokeObjectURL(downloadUrl.current);
-    };
-  }, []);
+  const [download, setDownload] = useState<{ blob: Blob; filename: string; isWebm: boolean } | null>(null);
 
   async function start() {
     setStatus('running');
@@ -31,14 +25,21 @@ export default function ExportDialog({ clipName, onClose, onExport }: Props) {
     setError(null);
     try {
       const result = await onExport(captions, setProgress);
-      const url = URL.createObjectURL(result.blob);
-      if (downloadUrl.current) URL.revokeObjectURL(downloadUrl.current);
-      downloadUrl.current = url;
-      setDownload({ url, filename: `${clipName} - analysis.${result.extension}`, isWebm: result.extension === 'webm' });
+      setDownload({ blob: result.blob, filename: `${clipName} - analysis.${result.extension}`, isWebm: result.extension === 'webm' });
       setStatus('done');
     } catch (err: unknown) {
       setError(errorMessage(err));
       setStatus('error');
+    }
+  }
+
+  async function save() {
+    if (!download) return;
+    setError(null);
+    try {
+      await saveFile(download.blob, download.filename);
+    } catch (err: unknown) {
+      setError(errorMessage(err));
     }
   }
 
@@ -105,14 +106,19 @@ export default function ExportDialog({ clipName, onClose, onExport }: Props) {
                 This browser saves videos as WebM, so the file will be a WebM rather than an MP4. Chrome and Edge save MP4 directly.
               </p>
             )}
-            <a
-              href={download.url}
-              download={download.filename}
+            {error && (
+              <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+                {error}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => void save()}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400"
             >
               <Download className="h-4 w-4" aria-hidden="true" />
               Download video
-            </a>
+            </button>
           </div>
         )}
 

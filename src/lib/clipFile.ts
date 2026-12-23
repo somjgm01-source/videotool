@@ -1,0 +1,43 @@
+import { readVideoMetadata } from '@/lib/video';
+import { MAX_CLIP_BYTES, MAX_CLIP_SECONDS } from '@/types';
+
+export type Clip = {
+  id: string;
+  user_id: string;
+  name: string;
+  storage_path: string;
+  duration_seconds: number;
+  width: number;
+  height: number;
+  file_size_bytes: number;
+  created_at: string;
+};
+
+export type ClipFile = {
+  name: string;
+  extension: string;
+  contentType: string;
+  metadata: { duration: number; width: number; height: number };
+};
+
+const CONTENT_TYPES: Record<string, string> = {
+  mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+};
+
+export async function checkClipFile(file: File): Promise<ClipFile> {
+  const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
+  const contentType = CONTENT_TYPES[extension];
+  if (!contentType) throw new Error('Please upload an MP4, MOV, or WebM video.');
+  if (file.size > MAX_CLIP_BYTES) {
+    throw new Error(`This file is ${Math.round(file.size / 1048576)} MB. Clips must be ${MAX_CLIP_BYTES / 1048576} MB or smaller.`);
+  }
+
+  const metadata = await readVideoMetadata(file);
+  if (metadata.duration > MAX_CLIP_SECONDS) {
+    throw new Error(`Clips must be ${MAX_CLIP_SECONDS} seconds or shorter. This one is ${Math.round(metadata.duration)} seconds.`);
+  }
+  return { name: file.name.replace(/\.[^.]+$/, ''), extension, contentType, metadata };
+}
