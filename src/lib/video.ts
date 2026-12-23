@@ -32,6 +32,10 @@ export function seekVideo(video: HTMLVideoElement, time: number): Promise<void> 
 }
 
 const NO_FRAME_MS = 1000;
+// A busy computer skips frames while playing. When a frame comes this much too late,
+// go back for the right one and play slower from then on.
+const LATE_SECONDS = 0.04;
+const MIN_PLAYBACK_RATE = 0.25;
 
 export type FrameReader = {
   // The picture last read, at full size.
@@ -62,7 +66,8 @@ export function createFrameReader(video: HTMLVideoElement): FrameReader {
     async read(time) {
       if ('requestVideoFrameCallback' in video && !document.hidden) {
         const shown = await playTo(video, time, copy);
-        if (shown !== null) return shown;
+        if (shown !== null && shown - time <= LATE_SECONDS) return shown;
+        if (shown !== null) video.playbackRate = Math.max(MIN_PLAYBACK_RATE, video.playbackRate / 2);
       }
       await start(time);
       return time;

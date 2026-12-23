@@ -167,24 +167,31 @@ export async function trackPerson(
     const track: TrackPoint[] = [start];
     const frames = createFrameReader(video);
     await frames.start(start.t);
-    const state = createMatcher(start, lookAt(frames.image, detector, canvas, ctx, start, width, height));
+    const state = createMatcher(start, lookAt(frames.image, detector, canvas, ctx, start, width, height), aspect);
 
     const camera = createCameraMotion(width, height);
     camera.next(frames.image);
 
+    let away: TrackPoint[] = [];
     let t = start.t;
     while (t + SAMPLE_SECONDS <= video.duration && !video.ended) {
       if (signal.aborted) return { track, endedAt: state.last.t, stop: 'cancelled' };
       t = await frames.read(t + SAMPLE_SECONDS);
       shiftView(state, camera.next(frames.image));
       const centre = predict(state, t, aspect);
-      const side = trackSide(state.last.h, reach(state, t), width, height);
+      const side = trackSide(state.size, reach(state, t), width, height);
       const region = regionAround({ x: centre.x * width, y: centre.y * height }, side, width, height);
       const outcome = step(state, t, detectInRegion(detector, frames.image, { width, height }, canvas, ctx, region), aspect);
 
       if (outcome.kind === 'lost') return { track, endedAt: state.last.t, stop: 'lost' };
       if (outcome.kind === 'crowded') return { track, endedAt: state.last.t, stop: 'crowded' };
-      if (outcome.kind === 'match') track.push({ ...outcome.sample });
+      if (outcome.kind === 'match') {
+        track.push(...away, { ...outcome.sample });
+        away = [];
+      } else if (centre.x < 0 || centre.x > 1 || centre.y < 0 || centre.y > 1) {
+        // Out of the picture: remember where, so the halo leaves the picture too if they come back.
+        away.push({ t, x: centre.x, y: centre.y, w: state.last.w, h: state.last.h });
+      }
       onProgress(span > 0 ? (t - start.t) / span : 1, track.slice());
     }
 

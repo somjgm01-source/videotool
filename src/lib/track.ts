@@ -31,6 +31,11 @@ function clamp01(value: number): number {
   return Math.min(Math.max(value, 0), 1);
 }
 
+// Points outside the picture mark where the camera had lost sight of the player; keep those outside.
+function shiftInside(value: number, by: number): number {
+  return value < 0 || value > 1 ? value : clamp01(value + by);
+}
+
 export function shiftTrack(track: TrackPoint[], dx: number, dy: number): TrackPoint[] {
-  return track.map((point) => ({ ...point, x: clamp01(point.x + dx), y: clamp01(point.y + dy) }));
+  return track.map((point) => ({ ...point, x: shiftInside(point.x, dx), y: shiftInside(point.y, dy) }));
 }
