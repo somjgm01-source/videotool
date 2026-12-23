@@ -1,7 +1,7 @@
 import { FilesetResolver, ObjectDetector, type ObjectDetectorResult } from '@mediapipe/tasks-vision';
 import { detectionModel } from '@/lib/detectionModel';
 import { createCameraMotion } from '@/lib/cameraMotion';
-import { createMatcher, lookOf, predict, reach, SAMPLE_SECONDS, shiftView, step, withoutParts, type Candidate, type Look } from '@/lib/trackMatcher';
+import { createMatcher, lookOf, predict, reach, SAMPLE_SECONDS, shiftView, similarity, step, withoutParts, type Candidate, type Look } from '@/lib/trackMatcher';
 import { createFrameReader } from '@/lib/video';
 import type { Point, TrackPoint } from '@/types';
 
@@ -12,6 +12,10 @@ const MIN_CLICK_SCORE = 0.25;
 const MIN_FOLLOW_SCORE = 0.12;
 // Crop sizes to look for a clicked person in, as shares of the short side: normal, far away, close up, filling the frame.
 const LOCATE_SHARES = [0.4, 0.2, 0.7, 1];
+// A click just beside someone still counts, up to this share of their height.
+const NEAR_CLICK_HEIGHTS = 0.35;
+// Below this the first and the new click show different colours, so only the new one is used.
+const SAME_PERSON_SIMILARITY = 0.6;
 // The detector misses people smaller than about a fifth of its input, so stay close to the followed person.
 const TRACK_HEIGHTS = 4;
 const MIN_TRACK_SIDE = 96;
@@ -132,30 +136,51 @@ function personAt<T extends Box>(boxes: T[], point: Point, aspect: number): T | 
   return best;
 }
 
+function toBox({ x, y, w, h }: Box): Box {
+  return { x, y, w, h };
+}
+
 function requireFrameSize(video: HTMLVideoElement): { width: number; height: number } {
   if (!video.videoWidth || !video.videoHeight) throw new Error('The clip is not ready to analyse yet.');
   return { width: video.videoWidth, height: video.videoHeight };
 }
 
-export async function detectPersonAt(video: HTMLVideoElement, point: Point): Promise<Box | null> {
+// Someone right beside the point, for clicks that just miss.
+function personNear<T extends Box>(boxes: T[], point: Point, aspect: number): T | null {
+  const gap = (box: T) =>
+    Math.hypot(
+      Math.max(Math.abs(point.x - box.x) - box.w / 2, 0) * aspect,
+      Math.max(Math.abs(point.y - box.y) - box.h / 2, 0),
+    ) / box.h;
+  const [nearest] = boxes.slice().sort((a, b) => gap(a) - gap(b));
+  return nearest && gap(nearest) <= NEAR_CLICK_HEIGHTS ? nearest : null;
+}
+
+// Finds the person at a point. Pass their known height, if any, to look at the best scale first.
+export async function detectPersonAt(video: HTMLVideoElement, point: Point, knownHeight?: number): Promise<Box | null> {
   const detector = await loadDetector();
   const { width, height } = requireFrameSize(video);
   const { canvas, ctx } = createSurface();
-  for (const share of LOCATE_SHARES) {
-    const side = Math.round(share * Math.min(width, height));
+  const sides = LOCATE_SHARES.map((share) => Math.round(share * Math.min(width, height)));
+  if (knownHeight) sides.unshift(trackSide(knownHeight, 0, width, height));
+  let beside: Box | null = null;
+  for (const side of sides) {
     const region = regionAround({ x: point.x * width, y: point.y * height }, side, width, height);
     const people = detectInRegion(detector, video, { width, height }, canvas, ctx, region).filter((item) => item.score >= MIN_CLICK_SCORE);
     const person = personAt(people, point, width / height);
-    if (person) return { x: person.x, y: person.y, w: person.w, h: person.h };
+    if (person) return toBox(person);
+    beside ??= personNear(people, point, width / height);
   }
-  return null;
+  return beside && toBox(beside);
 }
 
+// `first` is where the same person was clicked before, if they were lost since: their colours there still count.
 export async function trackPerson(
   src: string,
   start: PersonSample,
   onProgress: TrackProgress,
   signal: AbortSignal,
+  first?: PersonSample,
 ): Promise<TrackResult> {
   const detector = await loadDetector();
   const video = await openVideo(src);
@@ -166,8 +191,15 @@ export async function trackPerson(
     const span = Math.max(video.duration - start.t, 0);
     const track: TrackPoint[] = [start];
     const frames = createFrameReader(video);
+    let firstLook: Look | null = null;
+    if (first) {
+      await frames.start(first.t);
+      firstLook = lookAt(frames.image, detector, canvas, ctx, first, width, height);
+    }
     await frames.start(start.t);
-    const state = createMatcher(start, lookAt(frames.image, detector, canvas, ctx, start, width, height), aspect);
+    const look = lookAt(frames.image, detector, canvas, ctx, start, width, height);
+    const state = createMatcher(start, look, aspect);
+    if (look && firstLook && similarity(look, firstLook) >= SAME_PERSON_SIMILARITY) state.original = firstLook;
 
     const camera = createCameraMotion(width, height);
     camera.next(frames.image);

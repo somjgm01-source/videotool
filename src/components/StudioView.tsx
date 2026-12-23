@@ -121,13 +121,13 @@ export default function StudioView({ clip, onBack }: Props) {
     setRelocatingId(null);
   }
 
-  async function locatePerson(point: Point): Promise<PersonSample | null> {
+  async function locatePerson(point: Point, knownHeight?: number): Promise<PersonSample | null> {
     const video = videoRef.current;
     if (!video) return null;
     const t = video.currentTime;
     setNotice('Finding the person under your click...');
     try {
-      const box = await detectPersonAt(video, point);
+      const box = await detectPersonAt(video, point, knownHeight);
       if (!box) {
         setNotice('Click directly on a person to follow them.');
         return null;
@@ -164,28 +164,45 @@ export default function StudioView({ clip, onBack }: Props) {
   async function resumePlayer(playerId: string, point: Point) {
     const player = data.players.find((item) => item.id === playerId);
     if (!src || !player) return;
-    const start = await locatePerson(point);
+    const start = await locatePerson(point, player.track[player.track.length - 1]?.h);
     if (!start) return;
     const keep = player.track.filter((item) => item.t < start.t);
+    const first = player.track[0];
     setRelocatingId(null);
     updateData((previous) => ({
       ...previous,
       players: previous.players.map((item) =>
         item.id === playerId
-          ? { ...item, track: [...keep, start], duration: REST_OF_CLIP_SECONDS, lostAt: undefined }
+          ? { ...item, t: Math.min(item.t, start.t), track: [...keep, start], duration: REST_OF_CLIP_SECONDS, lostAt: undefined }
           : item,
       ),
     }));
-    followPlayer(playerId, src, start, keep);
+    followPlayer(playerId, src, start, keep, isPersonSample(first) ? first : undefined);
   }
 
+  // Goes to where the halo lost them, so the search starts at the right moment.
   function findPlayerAgain(playerId: string) {
+    const player = data.players.find((item) => item.id === playerId);
+    if (!player) return;
+    videoRef.current?.pause();
+    if (player.lostAt !== undefined) seek(player.lostAt);
+    startRelocating(playerId, `${player.name} was lost here. Step forward until you see them clearly, then click them on the video.`);
+  }
+
+  function correctPlayer(playerId: string) {
+    const player = data.players.find((item) => item.id === playerId);
+    if (!player) return;
+    videoRef.current?.pause();
+    startRelocating(playerId, `Go to the first moment the halo is on the wrong person, then click ${player.name} on the video. The halo is followed again from there.`);
+  }
+
+  function startRelocating(playerId: string, message: string) {
     setRelocatingId(playerId);
     setTool('halo');
-    setNotice('Move to a moment where you can see them, then click them on the video.');
+    setNotice(message);
   }
 
-  function followPlayer(id: string, clipSrc: string, start: PersonSample, keep: TrackPoint[]) {
+  function followPlayer(id: string, clipSrc: string, start: PersonSample, keep: TrackPoint[], first?: PersonSample) {
     const controller = new AbortController();
     controllersRef.current.set(id, controller);
     setFollowing((previous) => ({ ...previous, [id]: 0 }));
@@ -200,6 +217,7 @@ export default function StudioView({ clip, onBack }: Props) {
         }));
       },
       controller.signal,
+      first,
     )
       .then(({ track, endedAt, stop }) => {
         updateData((previous) => ({
@@ -212,10 +230,10 @@ export default function StudioView({ clip, onBack }: Props) {
           }),
         }));
         if (stop === 'lost') {
-          setNotice(`Lost the player at ${formatClock(endedAt)}. Place a new halo on them to keep following.`);
+          setNotice(`Lost the player at ${formatClock(endedAt)}. Choose Find again to go there and pick them up.`);
         }
         if (stop === 'crowded') {
-          setNotice(`Could not tell two people apart after ${formatClock(endedAt)}, so tracking stopped. Find them again to continue.`);
+          setNotice(`Could not tell two people apart after ${formatClock(endedAt)}, so tracking stopped. Choose Find again to go there and pick them up.`);
         }
       })
       .catch((err: unknown) => setNotice(errorMessage(err)))
@@ -407,6 +425,7 @@ export default function StudioView({ clip, onBack }: Props) {
             onRemove={removePlayer}
             relocatingId={relocatingId}
             onFindAgain={findPlayerAgain}
+            onCorrect={correctPlayer}
             onCancelFollow={cancelFollowing}
           />
           <AnnotationPanel
@@ -432,6 +451,10 @@ export default function StudioView({ clip, onBack }: Props) {
       )}
     </div>
   );
+}
+
+function isPersonSample(point: TrackPoint): point is PersonSample {
+  return point.w !== undefined && point.h !== undefined;
 }
 
 function SaveStatus({ status, error }: { status: SaveState; error: string | null }) {
