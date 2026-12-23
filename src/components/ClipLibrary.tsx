@@ -18,12 +18,15 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [usage, setUsage] = useState<{ bytes: number; maxBytes: number } | null>(null);
   const [savingIds, setSavingIds] = useState<string[]>([]);
+  const [elsewhereIds, setElsewhereIds] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
   async function refresh() {
     try {
-      setClips(await listClips());
+      const found = await listClips();
+      setClips(found);
       setError(null);
+      void saveWaitingClips(found);
     } catch (err: unknown) {
       setError(errorMessage(err));
     } finally {
@@ -52,9 +55,26 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
     }
   }
 
+  // Clips from before online storage, or whose upload was cut off, are saved when their device opens the page.
+  async function saveWaitingClips(found: Clip[]) {
+    if (!onlineCopies || !(await refreshUsage())) return;
+    for (const clip of found) {
+      if (clip.online_id || onlineCopies.blockedBy(clip)) continue;
+      const type = await onlineCopies.typeHere(clip);
+      if (!type) {
+        setElsewhereIds((previous) => [...previous, clip.id]);
+        continue;
+      }
+      const known = { ...clip, content_type: type };
+      setClips((previous) => previous.map((item) => (item.id === clip.id ? known : item)));
+      if (!onlineCopies.blockedBy(known)) await saveOnline(known);
+    }
+  }
+
   useEffect(() => {
     void refresh();
-    void refreshUsage();
+    // Only when the page opens: the functions above are new on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   async function handleFile(file: File | undefined) {
@@ -188,6 +208,7 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
                 <ClipPlace
                   clip={clip}
                   blockedBy={onlineCopies.blockedBy(clip)}
+                  elsewhere={elsewhereIds.includes(clip.id)}
                   saving={savingIds.includes(clip.id)}
                   onSave={() => void saveOnline(clip)}
                 />
@@ -229,7 +250,9 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
   );
 }
 
-function ClipPlace({ clip, blockedBy, saving, onSave }: { clip: Clip; blockedBy: string | null; saving: boolean; onSave: () => void }) {
+type PlaceProps = { clip: Clip; blockedBy: string | null; elsewhere: boolean; saving: boolean; onSave: () => void };
+
+function ClipPlace({ clip, blockedBy, elsewhere, saving, onSave }: PlaceProps) {
   if (saving) {
     return (
       <p role="status" className="mt-2 flex items-center gap-2 text-xs text-slate-400">
@@ -243,6 +266,14 @@ function ClipPlace({ clip, blockedBy, saving, onSave }: { clip: Clip; blockedBy:
       <p className="mt-2 flex items-center gap-2 text-xs text-emerald-400">
         <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
         Saved online
+      </p>
+    );
+  }
+  if (elsewhere) {
+    return (
+      <p className="mt-2 flex items-start gap-2 text-xs text-amber-300">
+        <HardDrive className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        Not online yet. Open this page on the device where you added the clip, and it is saved online by itself.
       </p>
     );
   }

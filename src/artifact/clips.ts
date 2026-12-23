@@ -24,6 +24,7 @@ export const onlineCopies: OnlineCopies | null = {
     if (clip.file_size_bytes > MAX_ONLINE_BYTES) return 'over 32 MB';
     return clip.content_type && !ONLINE_TYPES.includes(clip.content_type) ? 'MOV file' : null;
   },
+  typeHere: async (clip) => (await localVideo(clip))?.type ?? null,
   save(clip) {
     const running = savingOnline.get(clip.id);
     if (running) return running;
