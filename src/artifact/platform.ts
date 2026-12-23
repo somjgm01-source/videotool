@@ -9,7 +9,13 @@ export type Db = {
   doc(path: string): DocRef;
   collection(path: string): { get(): Promise<{ docs: Snapshot[]; metadata: { fromCache: boolean } }> };
 };
+export type Assets = {
+  upload(blob: Blob, options?: { type?: string }): Promise<{ id: string }>;
+  list(): Promise<{ usage: { bytes: number; maxBytes: number } }>;
+  delete(id: string): Promise<{ deleted: boolean }>;
+};
 type Capabilities = {
+  assets: Assets;
   db: Db;
   user: { id(): Promise<string | null> };
   downloads: { save(request: { filename: string; data: Blob }): Promise<unknown> };

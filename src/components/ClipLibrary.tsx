@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import { Clock, Film, Loader2, Trash2, Upload } from 'lucide-react';
-import { deleteClip, listClips, STORAGE_NOTE, uploadClip, type Clip } from '@/lib/clips';
+import { Clock, Cloud, Film, HardDrive, Loader2, Trash2, Upload } from 'lucide-react';
+import { deleteClip, listClips, onlineCopies, STORAGE_NOTE, uploadClip, type Clip } from '@/lib/clips';
 import { errorMessage, formatBytes, formatClock } from '@/lib/format';
 import { MAX_CLIP_SECONDS } from '@/types';
 
@@ -16,6 +16,8 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [usage, setUsage] = useState<{ bytes: number; maxBytes: number } | null>(null);
+  const [savingIds, setSavingIds] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
 
   async function refresh() {
@@ -29,8 +31,30 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
     }
   }
 
+  // Without online storage the page simply works from this browser.
+  async function refreshUsage() {
+    const next = (await onlineCopies?.usage().catch(() => null)) ?? null;
+    if (next) setUsage(next);
+    return next;
+  }
+
+  async function saveOnline(clip: Clip) {
+    if (!onlineCopies) return;
+    setSavingIds((previous) => [...previous, clip.id]);
+    try {
+      const saved = await onlineCopies.save(clip);
+      setClips((previous) => previous.map((item) => (item.id === saved.id ? saved : item)));
+      await refreshUsage();
+    } catch (err: unknown) {
+      setError(errorMessage(err));
+    } finally {
+      setSavingIds((previous) => previous.filter((id) => id !== clip.id));
+    }
+  }
+
   useEffect(() => {
     void refresh();
+    void refreshUsage();
   }, []);
 
   async function handleFile(file: File | undefined) {
@@ -40,6 +64,7 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
     try {
       const clip = await uploadClip(userId, file);
       setClips((previous) => [clip, ...previous]);
+      if (onlineCopies && !onlineCopies.blockedBy(clip) && (usage ?? (await refreshUsage()))) void saveOnline(clip);
     } catch (err: unknown) {
       setError(errorMessage(err));
     } finally {
@@ -59,6 +84,7 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
     try {
       await deleteClip(clip);
       setClips((previous) => previous.filter((item) => item.id !== clip.id));
+      if (usage) void refreshUsage();
     } catch (err: unknown) {
       setError(errorMessage(err));
     }
@@ -93,7 +119,14 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
           {uploading ? STORAGE_NOTE ? 'Adding your clip...' : 'Uploading your clip...' : 'Drag a video here, or choose a file'}
         </p>
         <p className="mt-1 text-xs text-slate-500">MP4, MOV or WebM, up to {MAX_CLIP_SECONDS} seconds</p>
-        {STORAGE_NOTE && <p className="mt-1 text-xs text-slate-500">{STORAGE_NOTE}</p>}
+        {STORAGE_NOTE && (
+          <p className="mt-1 max-w-md text-xs text-slate-500">{usage && onlineCopies ? onlineCopies.note : STORAGE_NOTE}</p>
+        )}
+        {usage && (
+          <p className="mt-1 text-xs text-slate-500">
+            Online storage: {formatBytes(usage.bytes)} of {formatBytes(usage.maxBytes)} used
+          </p>
+        )}
         <button
           type="button"
           disabled={uploading}
@@ -151,6 +184,14 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
                 <Clock className="h-3.5 w-3.5" aria-hidden="true" />
                 {formatClock(clip.duration_seconds)} · {formatBytes(clip.file_size_bytes)} · {clip.width}x{clip.height}
               </p>
+              {usage && onlineCopies && (
+                <ClipPlace
+                  clip={clip}
+                  blockedBy={onlineCopies.blockedBy(clip)}
+                  saving={savingIds.includes(clip.id)}
+                  onSave={() => void saveOnline(clip)}
+                />
+              )}
               {confirmingId === clip.id ? (
                 <div className="mt-5" role="alert">
                   <p className="text-xs text-rose-200">Delete this clip and its analysis? This cannot be undone.</p>
@@ -183,6 +224,36 @@ export default function ClipLibrary({ userId, onOpen }: Props) {
             </li>
           ))}
         </ul>
+      )}
+    </div>
+  );
+}
+
+function ClipPlace({ clip, blockedBy, saving, onSave }: { clip: Clip; blockedBy: string | null; saving: boolean; onSave: () => void }) {
+  if (saving) {
+    return (
+      <p role="status" className="mt-2 flex items-center gap-2 text-xs text-slate-400">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+        Saving online...
+      </p>
+    );
+  }
+  if (clip.online_id) {
+    return (
+      <p className="mt-2 flex items-center gap-2 text-xs text-emerald-400">
+        <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
+        Saved online
+      </p>
+    );
+  }
+  return (
+    <div className="mt-2 flex items-center gap-2 text-xs text-slate-400">
+      <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
+      Only on one device{blockedBy && ` (${blockedBy})`}
+      {!blockedBy && (
+        <button type="button" onClick={onSave} className="font-medium text-emerald-400 transition hover:text-emerald-300">
+          Save online
+        </button>
       )}
     </div>
   );

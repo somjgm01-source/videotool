@@ -1,11 +1,12 @@
 import { supabase } from '@/lib/supabase';
-import { checkClipFile, type Clip } from '@/lib/clipFile';
+import { checkClipFile, type Clip, type OnlineCopies } from '@/lib/clipFile';
 
 export type { Clip };
 
 // Clips live in cloud storage here, so a clip never needs its video chosen again.
 export const relinkClip: ((clip: Clip, file: File) => Promise<void>) | null = null;
 export const STORAGE_NOTE: string | null = null;
+export const onlineCopies: OnlineCopies | null = null;
 
 const BUCKET = 'clips';
 const LINK_LIFETIME_SECONDS = 3600;
@@ -47,10 +48,10 @@ export async function uploadClip(userId: string, file: File): Promise<Clip> {
   return data as Clip;
 }
 
-export async function getClipCopyUrl(path: string): Promise<string> {
+export async function getClipCopyUrl(clip: Clip): Promise<string> {
   const { data, error } = await supabase.storage
     .from(BUCKET)
-    .createSignedUrl(path, LINK_LIFETIME_SECONDS);
+    .createSignedUrl(clip.storage_path, LINK_LIFETIME_SECONDS);
   if (error) throw error;
 
   const response = await fetch(data.signedUrl);

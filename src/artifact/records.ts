@@ -6,6 +6,8 @@ import { capability, type Db } from './platform';
 // Clip details and analyses: in the viewer's private part of the artifact's database,
 // or in this browser when the page runs without one.
 type Records = {
+  // False when details stay in this browser, where an online video could not be found from another device.
+  synced: boolean;
   listClips(): Promise<Clip[]>;
   saveClip(clip: Clip): Promise<void>;
   loadProject(clipId: string): Promise<unknown>;
@@ -57,6 +59,7 @@ function accountRecords(db: Db, root: string): Records {
   const clipDoc = (clipId: string) => db.doc(`${root}/${clipId}`);
   const projectDoc = (clipId: string) => db.doc(`${root}/${clipId}/analysis/current`);
   return {
+    synced: true,
     async listClips() {
       const { docs } = await confirmed(() => db.collection(root).get());
       return docs.map((item) => item.data() as unknown as Clip);
@@ -76,6 +79,7 @@ function accountRecords(db: Db, root: string): Records {
 function browserRecords(): Records {
   type Stored = { clip?: Clip; project?: ProjectData };
   return {
+    synced: false,
     async listClips() {
       return (await readAll<Stored>('docs')).flatMap((item) => (item.clip ? [item.clip] : []));
     },
