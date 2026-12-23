@@ -26,4 +26,4 @@ Checks: `npm run typecheck`, `npm run lint`, `npm run build`.
 
 ## Claude artifact
 
-`npm run build:artifact` builds `dist-artifact/`, a version that runs as a claude.ai artifact without Supabase. It uses the same screens; `src/artifact/` replaces the storage, download and model-loading modules. Videos stay in the browser (IndexedDB), and analyses are saved in the viewer's private part of the artifact's database. Publish every file in `dist-artifact/` and declare the `db`, `user` and `downloads` capabilities.
+`npm run build:artifact` builds `dist-artifact/`, a version that runs as a claude.ai artifact without Supabase. It uses the same screens; `src/artifact/` replaces the storage, download and model-loading modules. MP4 and WebM videos up to 32 MB are saved with the artifact, larger ones and MOV files stay in the browser (IndexedDB). Analyses are saved in the viewer's private part of the artifact's database. Publish every file in `dist-artifact/` and declare the `db`, `user`, `downloads` and `assets` capabilities.

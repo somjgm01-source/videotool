@@ -11,6 +11,21 @@ export type Clip = {
   height: number;
   file_size_bytes: number;
   created_at: string;
+  // Artifact build: the online copy of the video, if there is one.
+  online_id?: string;
+  content_type?: string;
+};
+
+// Builds where a video can live on the device, online, or both.
+export type OnlineCopies = {
+  note: string;
+  // Null when online storage is not available to this viewer.
+  usage(): Promise<{ bytes: number; maxBytes: number } | null>;
+  // Why this clip can only stay on the device, if so.
+  blockedBy(clip: Clip): string | null;
+  // The type of the video when this device has it, null when it does not.
+  typeHere(clip: Clip): Promise<string | null>;
+  save(clip: Clip): Promise<Clip>;
 };
 
 export type ClipFile = {

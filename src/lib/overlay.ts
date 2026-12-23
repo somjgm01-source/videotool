@@ -24,7 +24,7 @@ export function paintFrame(
   drawOverlay(ctx, width, height, video.currentTime, data, options);
 }
 
-function drawOverlay(
+export function drawOverlay(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,

@@ -54,7 +54,7 @@ export default function StudioView({ clip, onBack }: Props) {
     let active = true;
     let objectUrl: string | null = null;
     setLinkError(null);
-    getClipCopyUrl(clip.storage_path)
+    getClipCopyUrl(clip)
       .then((url) => {
         objectUrl = url;
         if (active) setSrc(url);
@@ -67,7 +67,7 @@ export default function StudioView({ clip, onBack }: Props) {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [clip.storage_path, linkAttempt]);
+  }, [clip, linkAttempt]);
 
   async function chooseVideoAgain(file: File | undefined) {
     if (!file || !relinkClip) return;
