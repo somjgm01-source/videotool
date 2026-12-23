@@ -1,16 +1,16 @@
 import { useState } from 'react';
 import { Film, LogOut } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
 import ClipLibrary from '@/components/ClipLibrary';
 import StudioView from '@/components/StudioView';
 import type { Clip } from '@/lib/clips';
 
 type Props = {
   userId: string;
-  userEmail: string;
+  userEmail?: string;
+  onSignOut?: () => void;
 };
 
-export default function AppShell({ userId, userEmail }: Props) {
+export default function AppShell({ userId, userEmail, onSignOut }: Props) {
   const [openClip, setOpenClip] = useState<Clip | null>(null);
 
   return (
@@ -30,14 +30,16 @@ export default function AppShell({ userId, userEmail }: Props) {
 
           <div className="flex items-center gap-3">
             <span className="hidden text-sm text-slate-400 sm:inline">{userEmail}</span>
-            <button
-              type="button"
-              onClick={() => void supabase.auth.signOut()}
-              className="flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 hover:text-slate-100"
-            >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Sign out</span>
-            </button>
+            {onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="flex items-center gap-2 rounded-lg border border-slate-700 px-3 py-1.5 text-sm text-slate-300 transition hover:border-slate-600 hover:bg-slate-800 hover:text-slate-100"
+              >
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Sign out</span>
+              </button>
+            )}
           </div>
         </div>
       </header>

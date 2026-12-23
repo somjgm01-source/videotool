@@ -1,27 +1,14 @@
 import { supabase } from '@/lib/supabase';
-import { readVideoMetadata } from '@/lib/video';
-import { MAX_CLIP_BYTES, MAX_CLIP_SECONDS } from '@/types';
+import { checkClipFile, type Clip } from '@/lib/clipFile';
 
-export type Clip = {
-  id: string;
-  user_id: string;
-  name: string;
-  storage_path: string;
-  duration_seconds: number;
-  width: number;
-  height: number;
-  file_size_bytes: number;
-  created_at: string;
-};
+export type { Clip };
+
+// Clips live in cloud storage here, so a clip never needs its video chosen again.
+export const relinkClip: ((clip: Clip, file: File) => Promise<void>) | null = null;
+export const STORAGE_NOTE: string | null = null;
 
 const BUCKET = 'clips';
 const LINK_LIFETIME_SECONDS = 3600;
-const CONTENT_TYPES: Record<string, string> = {
-  mp4: 'video/mp4',
-  m4v: 'video/mp4',
-  mov: 'video/quicktime',
-  webm: 'video/webm',
-};
 
 export async function listClips(): Promise<Clip[]> {
   const { data, error } = await supabase
@@ -33,19 +20,8 @@ export async function listClips(): Promise<Clip[]> {
 }
 
 export async function uploadClip(userId: string, file: File): Promise<Clip> {
-  const rawExtension = file.name.split('.').pop()?.toLowerCase() ?? '';
-  const contentType = CONTENT_TYPES[rawExtension];
-  if (!contentType) throw new Error('Please upload an MP4, MOV, or WebM video.');
-  if (file.size > MAX_CLIP_BYTES) {
-    throw new Error(`This file is ${Math.round(file.size / 1048576)} MB. Clips must be ${MAX_CLIP_BYTES / 1048576} MB or smaller.`);
-  }
-
-  const metadata = await readVideoMetadata(file);
-  if (metadata.duration > MAX_CLIP_SECONDS) {
-    throw new Error(`Clips must be ${MAX_CLIP_SECONDS} seconds or shorter. This one is ${Math.round(metadata.duration)} seconds.`);
-  }
-
-  const path = `${userId}/${crypto.randomUUID()}.${rawExtension}`;
+  const { name, extension, contentType, metadata } = await checkClipFile(file);
+  const path = `${userId}/${crypto.randomUUID()}.${extension}`;
 
   const { error: uploadError } = await supabase.storage
     .from(BUCKET)
@@ -55,7 +31,7 @@ export async function uploadClip(userId: string, file: File): Promise<Clip> {
   const { data, error } = await supabase
     .from('clips')
     .insert({
-      name: file.name.replace(/\.[^.]+$/, ''),
+      name,
       storage_path: path,
       duration_seconds: metadata.duration,
       width: metadata.width,

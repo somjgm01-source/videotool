@@ -1,10 +1,10 @@
 import { FilesetResolver, ObjectDetector, type ObjectDetectorResult } from '@mediapipe/tasks-vision';
+import { detectionModel } from '@/lib/detectionModel';
 import { createMatcher, lookOf, step, predict, type Candidate, type Look } from '@/lib/trackMatcher';
 import { seekVideo } from '@/lib/video';
 import type { Point, TrackPoint } from '@/types';
 
-const MODEL_PATH = '/models/efficientdet_lite0.tflite';
-const WASM_PATH = '/mediapipe/wasm';
+const WASM_PATH = `${import.meta.env.BASE_URL}mediapipe/wasm`;
 const DETECT_SIZE = 320;
 const SAMPLE_SECONDS = 0.25;
 const MIN_PERSON_SCORE = 0.25;
@@ -26,10 +26,10 @@ let detectorPromise: Promise<ObjectDetector> | null = null;
 
 function loadDetector(): Promise<ObjectDetector> {
   if (!detectorPromise) {
-    detectorPromise = FilesetResolver.forVisionTasks(WASM_PATH)
-      .then((vision) =>
+    detectorPromise = Promise.all([FilesetResolver.forVisionTasks(WASM_PATH), detectionModel()])
+      .then(([vision, model]) =>
         ObjectDetector.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: MODEL_PATH },
+          baseOptions: model,
           runningMode: 'IMAGE',
           scoreThreshold: MIN_PERSON_SCORE,
           categoryAllowlist: ['person'],

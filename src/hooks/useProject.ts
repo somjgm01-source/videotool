@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { EMPTY_PROJECT, loadProject, saveProject } from '@/lib/projects';
+import { EMPTY_PROJECT } from '@/lib/projectData';
+import { loadProject, saveProject } from '@/lib/projects';
 import { errorMessage } from '@/lib/format';
 import type { ProjectData } from '@/types';
 

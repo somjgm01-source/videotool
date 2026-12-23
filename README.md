@@ -23,3 +23,7 @@ Checks: `npm run typecheck`, `npm run lint`, `npm run build`.
 ## Deploy (Netlify)
 
 `netlify.toml` holds the build settings. In Netlify: **Add new site → Import from Git → this repo**, then add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` under **Site configuration → Environment variables** and redeploy. In Supabase, set **Authentication → URL Configuration → Site URL** to the Netlify URL so sign-up confirmation links point to the live site.
+
+## Claude artifact
+
+`npm run build:artifact` builds `dist-artifact/`, a version that runs as a claude.ai artifact without Supabase. It uses the same screens; `src/artifact/` replaces the storage, download and model-loading modules. Videos stay in the browser (IndexedDB), and analyses are saved in the viewer's private part of the artifact's database. Publish every file in `dist-artifact/` and declare the `db`, `user` and `downloads` capabilities.

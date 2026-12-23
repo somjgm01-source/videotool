@@ -6,7 +6,7 @@ import PlayerPanel from '@/components/PlayerPanel';
 import Timeline from '@/components/Timeline';
 import TransportBar from '@/components/TransportBar';
 import VideoStage from '@/components/VideoStage';
-import { getClipCopyUrl, type Clip } from '@/lib/clips';
+import { getClipCopyUrl, relinkClip, type Clip } from '@/lib/clips';
 import { exportAnnotatedVideo } from '@/lib/exportVideo';
 import { errorMessage, formatClock } from '@/lib/format';
 import { detectPersonAt, trackPerson, type PersonSample } from '@/lib/personTracking';
@@ -37,6 +37,7 @@ export default function StudioView({ clip, onBack }: Props) {
 
   const [src, setSrc] = useState<string | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkAttempt, setLinkAttempt] = useState(0);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [tool, setTool] = useState<Tool>('view');
@@ -52,10 +53,12 @@ export default function StudioView({ clip, onBack }: Props) {
   useEffect(() => {
     let active = true;
     let objectUrl: string | null = null;
+    setLinkError(null);
     getClipCopyUrl(clip.storage_path)
       .then((url) => {
         objectUrl = url;
         if (active) setSrc(url);
+        else URL.revokeObjectURL(url);
       })
       .catch((err: unknown) => {
         if (active) setLinkError(errorMessage(err));
@@ -64,7 +67,17 @@ export default function StudioView({ clip, onBack }: Props) {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [clip.storage_path]);
+  }, [clip.storage_path, linkAttempt]);
+
+  async function chooseVideoAgain(file: File | undefined) {
+    if (!file || !relinkClip) return;
+    try {
+      await relinkClip(clip, file);
+      setLinkAttempt((previous) => previous + 1);
+    } catch (err: unknown) {
+      setLinkError(errorMessage(err));
+    }
+  }
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
@@ -343,7 +356,24 @@ export default function StudioView({ clip, onBack }: Props) {
             />
           ) : (
             <div className="flex aspect-video items-center justify-center rounded-2xl bg-slate-900 ring-1 ring-slate-800">
-              <Loader2 className="h-6 w-6 animate-spin text-slate-500" aria-hidden="true" />
+              {linkError ? (
+                <div className="px-6 text-center">
+                  <p role="alert" className="max-w-md text-sm text-slate-300">{linkError}</p>
+                  {relinkClip && (
+                    <label className="mt-4 inline-block cursor-pointer rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 transition focus-within:ring-2 focus-within:ring-emerald-200 hover:bg-emerald-400">
+                      Choose video
+                      <input
+                        type="file"
+                        accept="video/mp4,video/quicktime,video/webm"
+                        className="sr-only"
+                        onChange={(event) => void chooseVideoAgain(event.target.files?.[0])}
+                      />
+                    </label>
+                  )}
+                </div>
+              ) : (
+                <Loader2 className="h-6 w-6 animate-spin text-slate-500" aria-hidden="true" />
+              )}
             </div>
           )}
 
