@@ -1,16 +1,21 @@
 import { FilesetResolver, ObjectDetector, type ObjectDetectorResult } from '@mediapipe/tasks-vision';
 import { detectionModel } from '@/lib/detectionModel';
-import { createMatcher, lookOf, step, predict, type Candidate, type Look } from '@/lib/trackMatcher';
-import { seekVideo } from '@/lib/video';
+import { createCameraMotion } from '@/lib/cameraMotion';
+import { createMatcher, lookOf, predict, reach, SAMPLE_SECONDS, shiftView, step, withoutParts, type Candidate, type Look } from '@/lib/trackMatcher';
+import { createFrameReader } from '@/lib/video';
 import type { Point, TrackPoint } from '@/types';
 
 const WASM_PATH = `${import.meta.env.BASE_URL}mediapipe/wasm`;
 const DETECT_SIZE = 320;
-const SAMPLE_SECONDS = 0.25;
-const MIN_PERSON_SCORE = 0.25;
-const LOCATE_SHARE = 0.4;
-const TRACK_HEIGHTS = 9;
-const MIN_TRACK_SIDE = 320;
+// Clicking needs a clear person; while following, position and colour make up for a doubtful detection.
+const MIN_CLICK_SCORE = 0.25;
+const MIN_FOLLOW_SCORE = 0.12;
+// Crop sizes to look for a clicked person in, as shares of the short side: normal, far away, close up, filling the frame.
+const LOCATE_SHARES = [0.4, 0.2, 0.7, 1];
+// The detector misses people smaller than about a fifth of its input, so stay close to the followed person.
+const TRACK_HEIGHTS = 4;
+const MIN_TRACK_SIDE = 96;
+const MAX_MISSING_AT_END_SECONDS = 0.5;
 
 export type Box = Point & { w: number; h: number };
 export type Detection = Candidate;
@@ -21,6 +26,7 @@ export type TrackProgress = (fraction: number, track: TrackPoint[]) => void;
 
 // A square crop of the video frame, in source pixels.
 type Region = { x: number; y: number; side: number };
+type FrameSize = { width: number; height: number };
 
 let detectorPromise: Promise<ObjectDetector> | null = null;
 
@@ -31,7 +37,7 @@ function loadDetector(): Promise<ObjectDetector> {
         ObjectDetector.createFromOptions(vision, {
           baseOptions: model,
           runningMode: 'IMAGE',
-          scoreThreshold: MIN_PERSON_SCORE,
+          scoreThreshold: MIN_FOLLOW_SCORE,
           categoryAllowlist: ['person'],
           maxResults: 40,
         }),
@@ -68,15 +74,16 @@ function regionAround(centre: Point, side: number, frameWidth: number, frameHeig
 // Full-resolution crops keep small players large enough for the detector to see them.
 function detectInRegion(
   detector: ObjectDetector,
-  video: HTMLVideoElement,
+  image: CanvasImageSource,
+  frame: FrameSize,
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
   region: Region,
 ): Detection[] {
-  ctx.drawImage(video, region.x, region.y, region.side, region.side, 0, 0, DETECT_SIZE, DETECT_SIZE);
+  ctx.drawImage(image, region.x, region.y, region.side, region.side, 0, 0, DETECT_SIZE, DETECT_SIZE);
   const result = detector.detect(canvas);
   const pixels = ctx.getImageData(0, 0, DETECT_SIZE, DETECT_SIZE).data;
-  return toDetections(result, pixels, region, video.videoWidth, video.videoHeight);
+  return withoutParts(toDetections(result, pixels, region, frame.width, frame.height));
 }
 
 function toDetections(
@@ -98,6 +105,7 @@ function toDetections(
         y: centreY / frameHeight,
         w: (box.width * scale) / frameWidth,
         h: (box.height * scale) / frameHeight,
+        score: detection.categories[0]?.score ?? 0,
         look: lookOf(pixels, DETECT_SIZE, box),
       },
     ];
@@ -133,11 +141,14 @@ export async function detectPersonAt(video: HTMLVideoElement, point: Point): Pro
   const detector = await loadDetector();
   const { width, height } = requireFrameSize(video);
   const { canvas, ctx } = createSurface();
-  const side = Math.round(LOCATE_SHARE * Math.min(width, height));
-  const region = regionAround({ x: point.x * width, y: point.y * height }, side, width, height);
-  const person = personAt(detectInRegion(detector, video, canvas, ctx, region), point, width / height);
-  if (!person) return null;
-  return { x: person.x, y: person.y, w: person.w, h: person.h };
+  for (const share of LOCATE_SHARES) {
+    const side = Math.round(share * Math.min(width, height));
+    const region = regionAround({ x: point.x * width, y: point.y * height }, side, width, height);
+    const people = detectInRegion(detector, video, { width, height }, canvas, ctx, region).filter((item) => item.score >= MIN_CLICK_SCORE);
+    const person = personAt(people, point, width / height);
+    if (person) return { x: person.x, y: person.y, w: person.w, h: person.h };
+  }
+  return null;
 }
 
 export async function trackPerson(
@@ -151,19 +162,25 @@ export async function trackPerson(
   try {
     const { width, height } = requireFrameSize(video);
     const aspect = width / height;
-    const shortSide = Math.min(width, height);
     const { canvas, ctx } = createSurface();
     const span = Math.max(video.duration - start.t, 0);
     const track: TrackPoint[] = [start];
-    const state = createMatcher(start, await lookAt(video, detector, canvas, ctx, start, width, height));
+    const frames = createFrameReader(video);
+    await frames.start(start.t);
+    const state = createMatcher(start, lookAt(frames.image, detector, canvas, ctx, start, width, height));
 
-    for (let t = start.t + SAMPLE_SECONDS; t <= video.duration; t += SAMPLE_SECONDS) {
+    const camera = createCameraMotion(width, height);
+    camera.next(frames.image);
+
+    let t = start.t;
+    while (t + SAMPLE_SECONDS <= video.duration && !video.ended) {
       if (signal.aborted) return { track, endedAt: state.last.t, stop: 'cancelled' };
-      await seekVideo(video, t);
+      t = await frames.read(t + SAMPLE_SECONDS);
+      shiftView(state, camera.next(frames.image));
       const centre = predict(state, t, aspect);
-      const side = Math.min(shortSide, Math.max(MIN_TRACK_SIDE, Math.round(TRACK_HEIGHTS * state.last.h * height)));
+      const side = trackSide(state.last.h, reach(state, t), width, height);
       const region = regionAround({ x: centre.x * width, y: centre.y * height }, side, width, height);
-      const outcome = step(state, t, detectInRegion(detector, video, canvas, ctx, region), aspect);
+      const outcome = step(state, t, detectInRegion(detector, frames.image, { width, height }, canvas, ctx, region), aspect);
 
       if (outcome.kind === 'lost') return { track, endedAt: state.last.t, stop: 'lost' };
       if (outcome.kind === 'crowded') return { track, endedAt: state.last.t, stop: 'crowded' };
@@ -172,27 +189,33 @@ export async function trackPerson(
     }
 
     onProgress(1, track);
-    return { track, endedAt: state.last.t, stop: 'finished' };
+    const missingAtEnd = video.duration - state.last.t > MAX_MISSING_AT_END_SECONDS;
+    return { track, endedAt: state.last.t, stop: missingAtEnd ? 'lost' : 'finished' };
   } finally {
     video.removeAttribute('src');
     video.load();
   }
 }
 
+// Side of the crop in source pixels: close to the person, but always covering the whole search radius.
+function trackSide(personHeight: number, radius: number, width: number, height: number): number {
+  const wanted = Math.max(TRACK_HEIGHTS * personHeight, 2 * radius + 2 * personHeight) * height;
+  return Math.min(width, height, Math.max(MIN_TRACK_SIDE, Math.round(wanted)));
+}
+
 // Colours of the clicked person in the starting frame, used to tell them apart from others later.
-async function lookAt(
-  video: HTMLVideoElement,
+function lookAt(
+  image: CanvasImageSource,
   detector: ObjectDetector,
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
   start: PersonSample,
   width: number,
   height: number,
-): Promise<Look | null> {
-  await seekVideo(video, start.t);
-  const side = Math.min(Math.min(width, height), Math.max(MIN_TRACK_SIDE, Math.round(TRACK_HEIGHTS * start.h * height)));
+): Look | null {
+  const side = trackSide(start.h, 0, width, height);
   const region = regionAround({ x: start.x * width, y: start.y * height }, side, width, height);
-  return personAt(detectInRegion(detector, video, canvas, ctx, region), start, width / height)?.look ?? null;
+  return personAt(detectInRegion(detector, image, { width, height }, canvas, ctx, region), start, width / height)?.look ?? null;
 }
 
 function openVideo(src: string): Promise<HTMLVideoElement> {
