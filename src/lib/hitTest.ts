@@ -40,6 +40,21 @@ function touchesAnnotation(annotation: Annotation, point: Point, aspect: number)
   return distanceToSegment(point, from, to) <= HIT_TOLERANCE;
 }
 
+// Where halos overlap, the one closest to the point.
+export function playerAt(players: Player[], time: number, point: Point, aspect: number): Player | null {
+  const target = toHeightUnits(point, aspect);
+  let nearest: Player | null = null;
+  let reach = HALO_RADIUS + HIT_TOLERANCE;
+  for (const player of players) {
+    if (!isActive(player, time)) continue;
+    const away = distance(target, toHeightUnits(pointAt(player.track, time), aspect));
+    if (away > reach) continue;
+    nearest = player;
+    reach = away;
+  }
+  return nearest;
+}
+
 export function targetAt(data: ProjectData, time: number, point: Point, aspect: number): Target | null {
   const target = toHeightUnits(point, aspect);
   for (let i = data.annotations.length - 1; i >= 0; i--) {
@@ -48,14 +63,8 @@ export function targetAt(data: ProjectData, time: number, point: Point, aspect: 
       return { kind: 'annotation', annotation };
     }
   }
-  for (let i = data.players.length - 1; i >= 0; i--) {
-    const player = data.players[i];
-    const centre = toHeightUnits(pointAt(player.track, time), aspect);
-    if (isActive(player, time) && distance(target, centre) <= HALO_RADIUS + HIT_TOLERANCE) {
-      return { kind: 'player', player };
-    }
-  }
-  return null;
+  const player = playerAt(data.players, time, point, aspect);
+  return player && { kind: 'player', player };
 }
 
 export function dragPatch(annotation: Annotation, start: Point, current: Point): Partial<Annotation> {

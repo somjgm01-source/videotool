@@ -25,15 +25,25 @@ export type Annotation = {
   text: string;
 };
 
+// Players linked by lines, in order.
+export type Chain = { id: string; playerIds: string[]; color: string; closed: boolean };
+
 export type Marker = { id: string; t: number; note: string };
+
+export type Span = { start: number; end: number };
+
+export type Section = Span & { removed: boolean };
 
 export type ProjectData = {
   players: Player[];
+  chains: Chain[];
   annotations: Annotation[];
   markers: Marker[];
+  // Empty until the clip is split.
+  sections: Section[];
 };
 
-export type Tool = 'view' | 'halo' | ShapeKind;
+export type Tool = 'view' | 'halo' | 'chain' | ShapeKind;
 
 export const COLOR_OPTIONS = [
   { label: 'Red', value: '#f43f5e' },

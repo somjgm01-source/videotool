@@ -19,6 +19,7 @@ const missingOnline = new Set<string>();
 
 export const onlineCopies: OnlineCopies | null = {
   note: 'MP4 and WebM videos up to 32 MB are saved online, so they open on any device. Others stay in this browser.',
+  maxBytes: MAX_ONLINE_BYTES,
   usage: async () => ((await records()).synced ? onlineUsage() : null),
   blockedBy(clip) {
     if (clip.file_size_bytes > MAX_ONLINE_BYTES) return 'over 32 MB';

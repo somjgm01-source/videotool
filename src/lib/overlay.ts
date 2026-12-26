@@ -1,5 +1,6 @@
+import { linksOf } from '@/lib/chains';
 import { pointAt, type Spot } from '@/lib/track';
-import type { Annotation, Point, ProjectData } from '@/types';
+import { DEFAULT_DRAWING_COLOR, type Annotation, type Chain, type Player, type Point, type ProjectData } from '@/types';
 
 const CAPTION_SECONDS = 3;
 const FONT_FAMILY = 'Inter, system-ui, sans-serif';
@@ -8,6 +9,8 @@ export const HALO_RADIUS = 0.055;
 export type OverlayOptions = {
   draft: Annotation | null;
   captions: boolean;
+  // While linking: the player the next line starts from, and where the pointer is.
+  linking?: { from: Player; to: Point | null };
 };
 
 export type Timed = { t: number; duration: number };
@@ -32,6 +35,8 @@ export function drawOverlay(
   data: ProjectData,
   options: OverlayOptions,
 ) {
+  for (const chain of data.chains) drawChain(ctx, width, height, time, chain, data.players);
+  if (options.linking) drawLinking(ctx, width, height, time, options.linking.from, options.linking.to);
   for (const player of data.players) {
     if (isActive(player, time)) drawHalo(ctx, width, height, player, pointAt(player.track, time));
   }
@@ -46,6 +51,72 @@ export function isActive(item: Timed, time: number): boolean {
   return time >= item.t && time <= item.t + item.duration;
 }
 
+function haloRadius(height: number): number {
+  return Math.max(HALO_RADIUS * height, 22);
+}
+
+function drawChain(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, chain: Chain, players: Player[]) {
+  const centres = new Map(
+    players.filter((player) => isActive(player, time)).map((player) => [player.id, pointAt(player.track, time)]),
+  );
+  const radius = haloRadius(height);
+  ctx.save();
+  styleChainLine(ctx, width, chain.color);
+  for (const [fromId, toId] of linksOf(chain)) {
+    const from = centres.get(fromId);
+    const to = centres.get(toId);
+    if (from && to) drawLink(ctx, width, height, from, to, radius, radius);
+  }
+  ctx.restore();
+}
+
+function drawLinking(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, player: Player, pointer: Point | null) {
+  if (!isActive(player, time)) return;
+  const centre = pointAt(player.track, time);
+  const radius = haloRadius(height);
+  const dash = width / 150;
+  ctx.save();
+  styleChainLine(ctx, width, DEFAULT_DRAWING_COLOR);
+  ctx.setLineDash([dash, dash * 1.5]);
+  ctx.beginPath();
+  ctx.arc(centre.x * width, centre.y * height, radius * 1.25, 0, Math.PI * 2);
+  ctx.stroke();
+  if (pointer) drawLink(ctx, width, height, centre, pointer, radius * 1.25, 0);
+  ctx.restore();
+}
+
+function styleChainLine(ctx: CanvasRenderingContext2D, width: number, color: string) {
+  ctx.lineWidth = Math.max(3, width / 350);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = color;
+  ctx.shadowColor = 'rgba(2, 6, 23, 0.6)';
+  ctx.shadowBlur = 6;
+}
+
+// Runs from the edge of one halo to the edge of the other, so the players themselves stay clear.
+function drawLink(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  from: Point,
+  to: Point,
+  fromGap: number,
+  toGap: number,
+) {
+  const x = from.x * width;
+  const y = from.y * height;
+  const dx = to.x * width - x;
+  const dy = to.y * height - y;
+  const length = Math.hypot(dx, dy);
+  if (length <= fromGap + toGap) return;
+  const start = fromGap / length;
+  const end = 1 - toGap / length;
+  ctx.beginPath();
+  ctx.moveTo(x + dx * start, y + dy * start);
+  ctx.lineTo(x + dx * end, y + dy * end);
+  ctx.stroke();
+}
+
 function drawHalo(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -55,7 +126,7 @@ function drawHalo(
 ) {
   const cx = centre.x * width;
   const cy = centre.y * height;
-  const radius = Math.max(HALO_RADIUS * height, 22);
+  const radius = haloRadius(height);
 
   ctx.save();
   ctx.lineWidth = Math.max(3, width / 400);

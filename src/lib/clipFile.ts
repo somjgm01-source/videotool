@@ -19,6 +19,7 @@ export type Clip = {
 // Builds where a video can live on the device, online, or both.
 export type OnlineCopies = {
   note: string;
+  maxBytes: number;
   // Null when online storage is not available to this viewer.
   usage(): Promise<{ bytes: number; maxBytes: number } | null>;
   // Why this clip can only stay on the device, if so.

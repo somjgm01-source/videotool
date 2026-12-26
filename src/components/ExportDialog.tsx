@@ -1,18 +1,30 @@
 import { useState } from 'react';
 import { CheckCircle2, Download, Loader2, X } from 'lucide-react';
 import type { ExportResult } from '@/lib/exportVideo';
-import { errorMessage } from '@/lib/format';
+import type { Clip } from '@/lib/clips';
+import { errorMessage, formatClock } from '@/lib/format';
 import { saveFile } from '@/lib/saveFile';
 
 type Props = {
-  clipName: string;
+  title: string;
+  defaultName: string;
+  seconds: number;
+  defaultAsClip: boolean;
   onClose: () => void;
   onExport: (captions: boolean, onProgress: (fraction: number) => void) => Promise<ExportResult>;
+  onSaveClip: (name: string, onProgress: (fraction: number) => void) => Promise<Clip>;
+  onOpenClip: (clip: Clip) => void;
 };
 
 type Status = 'idle' | 'running' | 'done' | 'error';
 
-export default function ExportDialog({ clipName, onClose, onExport }: Props) {
+// Characters that file systems refuse.
+const toFilename = (name: string) => name.replace(/[\\/:*?"<>|]/g, '-');
+
+export default function ExportDialog({ title, defaultName, seconds, defaultAsClip, onClose, onExport, onSaveClip, onOpenClip }: Props) {
+  const [asClip, setAsClip] = useState(defaultAsClip);
+  const [name, setName] = useState(defaultName);
+  const [newClip, setNewClip] = useState<Clip | null>(null);
   const [captions, setCaptions] = useState(true);
   const [status, setStatus] = useState<Status>('idle');
   const [progress, setProgress] = useState(0);
@@ -23,9 +35,14 @@ export default function ExportDialog({ clipName, onClose, onExport }: Props) {
     setStatus('running');
     setProgress(0);
     setError(null);
+    const chosenName = name.trim() || defaultName;
     try {
-      const result = await onExport(captions, setProgress);
-      setDownload({ blob: result.blob, filename: `${clipName} - analysis.${result.extension}`, isWebm: result.extension === 'webm' });
+      if (asClip) {
+        setNewClip(await onSaveClip(chosenName, setProgress));
+      } else {
+        const result = await onExport(captions, setProgress);
+        setDownload({ blob: result.blob, filename: `${toFilename(chosenName)}.${result.extension}`, isWebm: result.extension === 'webm' });
+      }
       setStatus('done');
     } catch (err: unknown) {
       setError(errorMessage(err));
@@ -46,12 +63,12 @@ export default function ExportDialog({ clipName, onClose, onExport }: Props) {
   const running = status === 'running';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 px-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Export video">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 px-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label={title}>
       <div className="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl shadow-black/60">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-50">Export video</h2>
-            <p className="mt-1 text-sm text-slate-400">Creates a new video with your halos, drawings and markers.</p>
+            <h2 className="text-lg font-semibold text-slate-50">{title}</h2>
+            <p className="mt-1 text-sm text-slate-400">Creates a new video of {formatClock(seconds)}. This clip stays as it is.</p>
           </div>
           <button
             type="button"
@@ -65,7 +82,34 @@ export default function ExportDialog({ clipName, onClose, onExport }: Props) {
         </div>
 
         {status !== 'done' && (
-          <label className="mt-6 flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3">
+          <fieldset disabled={running} className="mt-6 space-y-2">
+            <legend className="sr-only">What to make</legend>
+            <Choice
+              checked={asClip}
+              onChoose={() => setAsClip(true)}
+              label="Add to my clips"
+              detail="A new clip in your list. Its halos, chains, drawings and markers can still be changed."
+            />
+            <Choice
+              checked={!asClip}
+              onChoose={() => setAsClip(false)}
+              label="Download a video"
+              detail="A file to share, with the halos, chains, drawings and markers in the picture."
+            />
+            <label className="block pt-2 text-xs text-slate-400">
+              Name
+              <input
+                value={name}
+                maxLength={120}
+                onChange={(event) => setName(event.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 focus:border-emerald-400 focus:outline-none"
+              />
+            </label>
+          </fieldset>
+        )}
+
+        {status !== 'done' && !asClip && (
+          <label className="mt-4 flex cursor-pointer items-center justify-between rounded-xl border border-slate-800 bg-slate-950/60 px-4 py-3">
             <span className="text-sm text-slate-200">Show marker notes as captions</span>
             <input
               type="checkbox"
@@ -93,6 +137,31 @@ export default function ExportDialog({ clipName, onClose, onExport }: Props) {
           <p role="alert" className="mt-6 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
             {error}
           </p>
+        )}
+
+        {status === 'done' && newClip && (
+          <div className="mt-6 space-y-4">
+            <p className="flex items-center gap-2 text-sm text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {newClip.name} is in your clips.
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenClip(newClip)}
+                className="flex-1 rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400"
+              >
+                Open new clip
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex-1 rounded-lg border border-slate-700 px-4 py-2.5 text-sm text-slate-300 transition hover:bg-slate-800"
+              >
+                Stay here
+              </button>
+            </div>
+          </div>
         )}
 
         {status === 'done' && download && (
@@ -133,5 +202,21 @@ export default function ExportDialog({ clipName, onClose, onExport }: Props) {
         )}
       </div>
     </div>
+  );
+}
+
+function Choice({ checked, onChoose, label, detail }: { checked: boolean; onChoose: () => void; label: string; detail: string }) {
+  return (
+    <label
+      className={`flex cursor-pointer items-start gap-3 rounded-xl border px-4 py-3 transition ${
+        checked ? 'border-emerald-500/60 bg-emerald-500/10' : 'border-slate-800 bg-slate-950/60'
+      }`}
+    >
+      <input type="radio" name="export-as" checked={checked} onChange={onChoose} className="mt-1 h-4 w-4 accent-emerald-500" />
+      <span>
+        <span className="block text-sm text-slate-200">{label}</span>
+        <span className="mt-0.5 block text-xs text-slate-400">{detail}</span>
+      </span>
+    </label>
   );
 }

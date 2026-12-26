@@ -1,4 +1,4 @@
-import { ArrowUpRight, Circle, Crosshair, Minus, MousePointer2, Pause, Play, SkipBack, SkipForward, Type, type LucideIcon } from 'lucide-react';
+import { ArrowUpRight, Circle, Crosshair, Minus, MousePointer2, Pause, Play, SkipBack, SkipForward, Type, Waypoints, type LucideIcon } from 'lucide-react';
 import { formatClock } from '@/lib/format';
 import type { Tool } from '@/types';
 
@@ -15,6 +15,7 @@ type Props = {
 const TOOLS: { value: Tool; label: string; icon: LucideIcon }[] = [
   { value: 'view', label: 'Move', icon: MousePointer2 },
   { value: 'halo', label: 'Halo player', icon: Crosshair },
+  { value: 'chain', label: 'Link players', icon: Waypoints },
   { value: 'line', label: 'Line', icon: Minus },
   { value: 'arrow', label: 'Arrow', icon: ArrowUpRight },
   { value: 'circle', label: 'Circle', icon: Circle },
@@ -24,6 +25,7 @@ const TOOLS: { value: Tool; label: string; icon: LucideIcon }[] = [
 const HINTS: Record<Tool, string> = {
   view: 'Play, pause and scrub freely. Drag a halo or drawing to move it.',
   halo: 'Click a player to put a halo on them. Drag the halo to keep it on them.',
+  chain: 'Click haloed players one after another to link them with lines. Click the first one again to close the shape.',
   line: 'Drag across the frame to draw a line.',
   arrow: 'Drag across the frame to draw an arrow.',
   circle: 'Drag from the centre outwards to draw a circle.',

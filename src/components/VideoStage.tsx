@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
-import { dragPatch, targetAt, type Target } from '@/lib/hitTest';
+import { dragPatch, playerAt, targetAt, type Target } from '@/lib/hitTest';
 import { paintFrame, type OverlayOptions } from '@/lib/overlay';
 import { shiftTrack } from '@/lib/track';
 import { DEFAULT_DRAWING_COLOR, type Annotation, type Player, type Point, type ProjectData, type ShapeKind, type Tool } from '@/types';
@@ -11,7 +11,10 @@ type Props = {
   tool: Tool;
   data: ProjectData;
   following: Record<string, number>;
+  // The player the next line of a chain starts from.
+  linkFrom: Player | null;
   onPlaceHalo: (point: Point) => void;
+  onLinkPlayer: (playerId: string) => void;
   onDraw: (kind: ShapeKind, from: Point, to: Point) => void;
   onUpdatePlayer: (playerId: string, patch: Partial<Player>) => void;
   onUpdateAnnotation: (annotationId: string, patch: Partial<Annotation>) => void;
@@ -44,7 +47,9 @@ export default function VideoStage({
   tool,
   data,
   following,
+  linkFrom,
   onPlaceHalo,
+  onLinkPlayer,
   onDraw,
   onUpdatePlayer,
   onUpdateAnnotation,
@@ -54,11 +59,12 @@ export default function VideoStage({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const dragRef = useRef<Drag | null>(null);
-  const latest = useRef({ data, draft });
+  const pointerRef = useRef<Point | null>(null);
+  const latest = useRef({ data, draft, linkFrom });
 
   useEffect(() => {
-    latest.current = { data, draft };
-  }, [data, draft]);
+    latest.current = { data, draft, linkFrom };
+  }, [data, draft, linkFrom]);
 
   useEffect(() => {
     let frameId = 0;
@@ -76,6 +82,7 @@ export default function VideoStage({
           const options: OverlayOptions = {
             draft: current.draft ? toDraftAnnotation(current.draft) : null,
             captions: true,
+            linking: current.linkFrom ? { from: current.linkFrom, to: pointerRef.current } : undefined,
           };
           paintFrame(ctx, video, canvas.width, canvas.height, current.data, options);
         }
@@ -105,6 +112,12 @@ export default function VideoStage({
       onPlaceHalo(point);
       return;
     }
+    if (tool === 'chain') {
+      const video = videoRef.current;
+      const player = video && playerAt(data.players, video.currentTime, point, aspectOf(video));
+      if (player) onLinkPlayer(player.id);
+      return;
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
     setDraft({ kind: tool, from: point, to: point });
   }
@@ -127,6 +140,14 @@ export default function VideoStage({
       if (!video) return;
       const hover = targetAt(pickable, video.currentTime, point, aspectOf(video));
       event.currentTarget.style.cursor = hover ? 'move' : 'default';
+      return;
+    }
+    if (tool === 'chain') {
+      const video = videoRef.current;
+      if (!video) return;
+      pointerRef.current = event.pointerType === 'touch' ? null : point;
+      const hover = playerAt(data.players, video.currentTime, point, aspectOf(video));
+      event.currentTarget.style.cursor = hover ? 'pointer' : 'default';
       return;
     }
     if (!draft) return;
@@ -154,7 +175,7 @@ export default function VideoStage({
     setDraft(null);
   }
 
-  const cursor = tool === 'view' ? 'default' : 'crosshair';
+  const cursor = tool === 'view' || tool === 'chain' ? 'default' : 'crosshair';
 
   return (
     <div className="relative w-full overflow-hidden rounded-2xl bg-black shadow-2xl shadow-black/50 ring-1 ring-slate-800">
@@ -166,6 +187,9 @@ export default function VideoStage({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
+        onPointerLeave={() => {
+          pointerRef.current = null;
+        }}
       />
       <video
         ref={videoRef}

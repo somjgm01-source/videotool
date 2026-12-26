@@ -1,37 +1,50 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Download, Loader2 } from 'lucide-react';
 import AnnotationPanel from '@/components/AnnotationPanel';
+import ChainPanel from '@/components/ChainPanel';
 import ExportDialog from '@/components/ExportDialog';
 import PlayerPanel from '@/components/PlayerPanel';
+import SectionBar from '@/components/SectionBar';
 import Timeline from '@/components/Timeline';
 import TransportBar from '@/components/TransportBar';
 import VideoStage from '@/components/VideoStage';
-import { getClipCopyUrl, relinkClip, type Clip } from '@/lib/clips';
+import { canClose, withoutPlayer } from '@/lib/chains';
+import { getClipCopyUrl, onlineCopies, relinkClip, type Clip } from '@/lib/clips';
 import { exportAnnotatedVideo } from '@/lib/exportVideo';
 import { errorMessage, formatClock } from '@/lib/format';
+import { saveAsNewClip } from '@/lib/newClip';
 import { detectPersonAt, trackPerson, type PersonSample } from '@/lib/personTracking';
+import { EMPTY_PROJECT } from '@/lib/projectData';
+import { keptSpans, projectForSpans, sectionsOf, totalSeconds } from '@/lib/sections';
 import { useProject, type SaveState } from '@/hooks/useProject';
+import { playFrom, useSkipRemoved } from '@/hooks/useSkipRemoved';
 import {
   COLOR_OPTIONS,
   DEFAULT_DRAWING_COLOR,
   REST_OF_CLIP_SECONDS,
   type Annotation,
+  type Chain,
   type Player,
   type Point,
   type ShapeKind,
+  type Span,
   type Tool,
   type TrackPoint,
 } from '@/types';
 
 type Props = {
+  userId: string;
   clip: Clip;
+  onOpen: (clip: Clip) => void;
   onBack: () => void;
 };
+
+type ExportTarget = { title: string; name: string; spans: Span[]; asClip: boolean };
 
 const FRAME_SECONDS = 1 / 30;
 const DRAWING_SECONDS = 4;
 
-export default function StudioView({ clip, onBack }: Props) {
+export default function StudioView({ userId, clip, onOpen, onBack }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const { data, status, error: projectError, updateData, ready } = useProject(clip.id);
 
@@ -42,12 +55,21 @@ export default function StudioView({ clip, onBack }: Props) {
   const [playing, setPlaying] = useState(false);
   const [tool, setTool] = useState<Tool>('view');
   const [notice, setNotice] = useState<string | null>(null);
-  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState<ExportTarget | null>(null);
   const [following, setFollowing] = useState<Record<string, number>>({});
   const [relocatingId, setRelocatingId] = useState<string | null>(null);
+  const [linkingId, setLinkingId] = useState<string | null>(null);
+  const [linkStartId, setLinkStartId] = useState<string | null>(null);
   const controllersRef = useRef(new Map<string, AbortController>());
 
+  const linkingChain = data.chains.find((chain) => chain.id === linkingId);
+  const linkFromId = linkingChain ? linkingChain.playerIds[linkingChain.playerIds.length - 1] : linkStartId;
+  const linkFrom = data.players.find((player) => player.id === linkFromId) ?? null;
+
   const duration = clip.duration_seconds;
+  const sections = useMemo(() => sectionsOf(data, duration), [data, duration]);
+  const spans = useMemo(() => keptSpans(sections), [sections]);
+  useSkipRemoved(videoRef, playing, spans, duration);
   const aspectRatio = `${clip.width || 16} / ${clip.height || 9}`;
 
   useEffect(() => {
@@ -82,7 +104,7 @@ export default function StudioView({ clip, onBack }: Props) {
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement;
-      if (target.closest('input, textarea, select, button') || exportOpen) return;
+      if (target.closest('input, textarea, select, button') || exporting) return;
       if (event.code === 'Space') {
         event.preventDefault();
         togglePlay();
@@ -96,6 +118,8 @@ export default function StudioView({ clip, onBack }: Props) {
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
+      const from = playFrom(spans, video.currentTime);
+      if (from !== video.currentTime) seek(from);
       video.play().catch((err: unknown) => setNotice(errorMessage(err)));
     } else {
       video.pause();
@@ -119,6 +143,7 @@ export default function StudioView({ clip, onBack }: Props) {
     setTool(next);
     setNotice(null);
     setRelocatingId(null);
+    startLinking(null);
   }
 
   async function locatePerson(point: Point, knownHeight?: number): Promise<PersonSample | null> {
@@ -198,6 +223,7 @@ export default function StudioView({ clip, onBack }: Props) {
 
   function startRelocating(playerId: string, message: string) {
     setRelocatingId(playerId);
+    startLinking(null);
     setTool('halo');
     setNotice(message);
   }
@@ -267,6 +293,61 @@ export default function StudioView({ clip, onBack }: Props) {
     updateData((previous) => ({ ...previous, annotations: [...previous.annotations, annotation] }));
   }
 
+  // Null starts a new chain with the next player that is clicked.
+  function startLinking(chainId: string | null) {
+    setLinkingId(chainId);
+    setLinkStartId(null);
+  }
+
+  function handleLinkPlayer(playerId: string) {
+    setNotice(null);
+    if (!linkFrom) {
+      startLinking(null);
+      setLinkStartId(playerId);
+      return;
+    }
+    if (playerId === linkFrom.id) return;
+    if (!linkingChain) {
+      const chain: Chain = { id: crypto.randomUUID(), playerIds: [linkFrom.id, playerId], color: DEFAULT_DRAWING_COLOR, closed: false };
+      updateData((previous) => ({ ...previous, chains: [...previous.chains, chain] }));
+      startLinking(chain.id);
+      return;
+    }
+    if (playerId === linkingChain.playerIds[0] && canClose(linkingChain)) {
+      updateChain(linkingChain.id, { closed: true });
+      startLinking(null);
+      return;
+    }
+    if (linkingChain.playerIds.includes(playerId)) {
+      setNotice('That player is already in this chain. To link them again, choose Start another chain.');
+      return;
+    }
+    updateChain(linkingChain.id, { playerIds: [...linkingChain.playerIds, playerId] });
+  }
+
+  function extendChain(chainId: string) {
+    handleToolChange('chain');
+    startLinking(chainId);
+  }
+
+  function updateChain(chainId: string, patch: Partial<Chain>) {
+    updateData((previous) => ({
+      ...previous,
+      chains: previous.chains.map((chain) => (chain.id === chainId ? { ...chain, ...patch } : chain)),
+    }));
+  }
+
+  function removeFromChain(chainId: string, playerId: string) {
+    updateData((previous) => ({
+      ...previous,
+      chains: previous.chains.flatMap((chain) => (chain.id === chainId ? withoutPlayer([chain], playerId) : [chain])),
+    }));
+  }
+
+  function deleteChain(chainId: string) {
+    updateData((previous) => ({ ...previous, chains: previous.chains.filter((chain) => chain.id !== chainId) }));
+  }
+
   function updatePlayer(playerId: string, patch: Partial<Player>) {
     updateData((previous) => ({
       ...previous,
@@ -278,6 +359,7 @@ export default function StudioView({ clip, onBack }: Props) {
     updateData((previous) => ({
       ...previous,
       players: previous.players.filter((player) => player.id !== playerId),
+      chains: withoutPlayer(previous.chains, playerId),
     }));
   }
 
@@ -316,6 +398,13 @@ export default function StudioView({ clip, onBack }: Props) {
     }));
   }
 
+  // The new clip gets the plain picture, so its halos and drawings can still be changed.
+  async function saveClip(name: string, clipSpans: Span[], onProgress: (fraction: number) => void): Promise<Clip> {
+    const options = { spans: clipSpans, captions: false, maxBytes: onlineCopies?.maxBytes };
+    const video = await exportAnnotatedVideo(videoRef.current!, EMPTY_PROJECT, options, onProgress);
+    return saveAsNewClip(userId, name, video, projectForSpans(data, clipSpans));
+  }
+
   if (!ready) {
     return (
       <StudioMessage
@@ -346,7 +435,7 @@ export default function StudioView({ clip, onBack }: Props) {
         </div>
         <button
           type="button"
-          onClick={() => setExportOpen(true)}
+          onClick={() => setExporting({ title: 'Export video', name: `${clip.name} - analysis`, spans, asClip: false })}
           disabled={!src}
           className="flex items-center gap-2 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -365,7 +454,9 @@ export default function StudioView({ clip, onBack }: Props) {
               tool={tool}
               data={data}
               following={following}
+              linkFrom={linkFrom}
               onPlaceHalo={handlePlaceHalo}
+              onLinkPlayer={handleLinkPlayer}
               onDraw={handleDraw}
               onUpdatePlayer={updatePlayer}
               onUpdateAnnotation={updateAnnotation}
@@ -413,7 +504,23 @@ export default function StudioView({ clip, onBack }: Props) {
           />
 
           <Timeline time={time} duration={duration} markers={data.markers} onSeek={seek} />
-          <p className="font-mono text-xs text-slate-600">{formatClock(time)}</p>
+          <SectionBar
+            sections={sections}
+            time={time}
+            duration={duration}
+            canExport={src !== null}
+            currentTime={() => videoRef.current?.currentTime ?? time}
+            onSeek={seek}
+            onChange={(next) => updateData((previous) => ({ ...previous, sections: next }))}
+            onExport={(index) =>
+              setExporting({
+                title: `Export section ${index + 1}`,
+                name: `${clip.name} - section ${index + 1}`,
+                spans: [sections[index]],
+                asClip: true,
+              })
+            }
+          />
         </div>
 
         <aside className="min-w-0 space-y-6">
@@ -427,6 +534,16 @@ export default function StudioView({ clip, onBack }: Props) {
             onFindAgain={findPlayerAgain}
             onCorrect={correctPlayer}
             onCancelFollow={cancelFollowing}
+          />
+          <ChainPanel
+            chains={data.chains}
+            players={data.players}
+            activeId={linkingChain?.id ?? null}
+            onExtend={extendChain}
+            onStartNew={() => startLinking(null)}
+            onUpdate={updateChain}
+            onRemovePlayer={removeFromChain}
+            onDelete={deleteChain}
           />
           <AnnotationPanel
             annotations={data.annotations}
@@ -442,11 +559,18 @@ export default function StudioView({ clip, onBack }: Props) {
         </aside>
       </div>
 
-      {exportOpen && videoRef.current && (
+      {exporting && videoRef.current && (
         <ExportDialog
-          clipName={clip.name}
-          onClose={() => setExportOpen(false)}
-          onExport={(captions, onProgress) => exportAnnotatedVideo(videoRef.current!, data, captions, onProgress)}
+          title={exporting.title}
+          defaultName={exporting.name}
+          seconds={totalSeconds(exporting.spans)}
+          defaultAsClip={exporting.asClip}
+          onClose={() => setExporting(null)}
+          onExport={(captions, onProgress) =>
+            exportAnnotatedVideo(videoRef.current!, data, { spans: exporting.spans, captions }, onProgress)
+          }
+          onSaveClip={(name, onProgress) => saveClip(name, exporting.spans, onProgress)}
+          onOpenClip={onOpen}
         />
       )}
     </div>

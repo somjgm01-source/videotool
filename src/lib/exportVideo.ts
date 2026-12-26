@@ -1,5 +1,6 @@
 import {
   ALL_FORMATS,
+  type AudioSample,
   BlobSource,
   BufferTarget,
   Conversion,
@@ -7,15 +8,22 @@ import {
   Mp4OutputFormat,
   Output,
   Quality,
+  VideoSample,
   WebMOutputFormat,
   canEncodeVideo,
 } from 'mediabunny';
 import { drawOverlay, paintFrame, type OverlayOptions } from '@/lib/overlay';
+import { piecesOf, totalSeconds } from '@/lib/sections';
 import { seekVideo } from '@/lib/video';
-import type { ProjectData } from '@/types';
+import type { ProjectData, Span } from '@/types';
 
 const FRAME_RATE = 30;
 const VIDEO_BITS_PER_SECOND = 8_000_000;
+const AUDIO_BITS_PER_SECOND = 192_000;
+// Room for the encoder overshooting its target.
+const SIZE_MARGIN = 0.9;
+// Shorter slivers of a frame at a cut are not worth a frame of their own.
+const MIN_FRAME_SECONDS = 0.001;
 const MIME_CANDIDATES = [
   'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
   'video/mp4',
@@ -34,24 +42,38 @@ export function canRecordVideo(): boolean {
   return pickRecordingMime() !== null;
 }
 
+export type ExportOptions = {
+  // The parts of the clip to export, in order.
+  spans: Span[];
+  captions: boolean;
+  // Lowers the quality where needed to stay under this size.
+  maxBytes?: number;
+};
+
+function bitrateFor(seconds: number, maxBytes = Infinity): number {
+  const fitting = (maxBytes * 8 * SIZE_MARGIN) / seconds - AUDIO_BITS_PER_SECOND;
+  return Math.round(Math.min(VIDEO_BITS_PER_SECOND, fitting));
+}
+
 export async function exportAnnotatedVideo(
   video: HTMLVideoElement,
   data: ProjectData,
-  captions: boolean,
+  { spans, captions, maxBytes }: ExportOptions,
   onProgress: (fraction: number) => void,
 ): Promise<ExportResult> {
   video.pause();
   const options: OverlayOptions = { draft: null, captions };
+  const bitrate = bitrateFor(totalSeconds(spans), maxBytes);
   const source = await (await fetch(video.currentSrc)).blob();
   for (const encoder of ['no-preference', 'prefer-software'] as const) {
     try {
-      const result = await renderEveryFrame(source, data, options, encoder, onProgress);
+      const result = await renderEveryFrame(source, data, options, spans, bitrate, encoder, onProgress);
       if (result) return result;
     } catch (err: unknown) {
       console.warn('Rendering frame by frame failed', encoder, err);
     }
   }
-  return recordPlayback(video, data, options, onProgress);
+  return recordPlayback(video, data, options, spans, bitrate, onProgress);
 }
 
 // Reads, draws and encodes each frame in turn, so a slow computer takes longer but never loses part of the clip.
@@ -60,6 +82,8 @@ async function renderEveryFrame(
   source: Blob,
   data: ProjectData,
   options: OverlayOptions,
+  spans: Span[],
+  bitrate: number,
   hardwareAcceleration: 'no-preference' | 'prefer-software',
   onProgress: (fraction: number) => void,
 ): Promise<ExportResult | null> {
@@ -71,7 +95,7 @@ async function renderEveryFrame(
     // H.264 only takes even sizes.
     const width = (await track.getDisplayWidth()) & ~1;
     const height = (await track.getDisplayHeight()) & ~1;
-    const quality = new Quality({ bitrate: VIDEO_BITS_PER_SECOND });
+    const quality = new Quality({ bitrate });
     const asMp4 = await canEncodeVideo('avc', { width, height, quality, hardwareAcceleration });
 
     const canvas = document.createElement('canvas');
@@ -80,13 +104,18 @@ async function renderEveryFrame(
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('Could not prepare the video frame.');
 
+    const from = spans[0].start;
+    const to = spans[spans.length - 1].end;
+    const cut = spans.length > 1 || from > 0 || to < (await track.computeDuration()) - MIN_FRAME_SECONDS;
+
     const target = new BufferTarget();
     const conversion = await Conversion.init({
       input,
       output: new Output({ format: asMp4 ? new Mp4OutputFormat() : new WebMOutputFormat(), target }),
       tracks: 'primary',
-      // Keeps the times of the frames equal to those the halos were placed on.
-      trim: { start: 0 },
+      // Counting from a fixed start keeps the times of the frames equal to those the halos were placed on.
+      trim: cut ? { start: from, end: to } : { start: 0 },
+      audio: cut ? { forceTranscode: true, process: (sample) => cutAudio(sample, spans, from) } : undefined,
       video: {
         codec: asMp4 ? 'avc' : 'vp9',
         quality,
@@ -97,8 +126,12 @@ async function renderEveryFrame(
         processedHeight: height,
         process: (frame) => {
           frame.draw(ctx, 0, 0, width, height);
-          drawOverlay(ctx, width, height, frame.timestamp, data, options);
-          return canvas;
+          const time = from + frame.timestamp;
+          drawOverlay(ctx, width, height, time, data, options);
+          if (!cut) return canvas;
+          return piecesOf(spans, time, time + frame.duration)
+            .filter((piece) => piece.end - piece.start >= MIN_FRAME_SECONDS)
+            .map((piece) => new VideoSample(canvas, { timestamp: piece.at, duration: piece.end - piece.start }));
         },
       },
     });
@@ -115,11 +148,27 @@ async function renderEveryFrame(
   }
 }
 
+// Keeps the sound that belongs to the spans, moved to where it ends up in the new video.
+function cutAudio(sample: AudioSample, spans: Span[], from: number): AudioSample[] {
+  const time = from + sample.timestamp;
+  const frameAt = (moment: number) => Math.round((moment - time) * sample.sampleRate);
+  return piecesOf(spans, time, time + sample.duration).flatMap((piece) => {
+    const first = Math.max(frameAt(piece.start), 0);
+    const last = Math.min(frameAt(piece.end), sample.numberOfFrames);
+    if (last <= first) return [];
+    const kept = sample.trim(first, last);
+    kept.setTimestamp(piece.at);
+    return [kept];
+  });
+}
+
 // For browsers that cannot encode separate frames: records the clip while it plays.
 async function recordPlayback(
   video: HTMLVideoElement,
   data: ProjectData,
   options: OverlayOptions,
+  spans: Span[],
+  bitrate: number,
   onProgress: (fraction: number) => void,
 ): Promise<ExportResult> {
   const mimeType = pickRecordingMime();
@@ -127,7 +176,7 @@ async function recordPlayback(
 
   const width = video.videoWidth;
   const height = video.videoHeight;
-  const duration = video.duration;
+  const total = totalSeconds(spans);
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -135,17 +184,19 @@ async function recordPlayback(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Could not prepare the video frame.');
 
-  await seekVideo(video, 0);
+  await seekVideo(video, spans[0].start);
 
   const stream = canvas.captureStream(FRAME_RATE);
   const videoWithCapture = video as HTMLVideoElement & { captureStream?: () => MediaStream };
   videoWithCapture.captureStream?.().getAudioTracks().forEach((track) => stream.addTrack(track));
 
-  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: VIDEO_BITS_PER_SECOND });
+  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate });
   const chunks: Blob[] = [];
 
   return new Promise<ExportResult>((resolve, reject) => {
     let frameId = 0;
+    let index = 0;
+    let recorded = 0;
 
     const finish = () => {
       cancelAnimationFrame(frameId);
@@ -153,11 +204,29 @@ async function recordPlayback(
       if (recorder.state !== 'inactive') recorder.stop();
     };
 
+    const fail = (error: unknown) => {
+      finish();
+      reject(error instanceof Error ? error : new Error('Playback could not start for export.'));
+    };
+
+    const nextSpan = async () => {
+      recorder.pause();
+      video.pause();
+      recorded += spans[index].end - spans[index].start;
+      index += 1;
+      await seekVideo(video, spans[index].start);
+      recorder.resume();
+      await video.play();
+      drawFrame();
+    };
+
     const drawFrame = () => {
+      const span = spans[index];
       paintFrame(ctx, video, width, height, data, options);
-      onProgress(Math.min(video.currentTime / duration, 1));
-      if (video.ended || video.currentTime >= duration - 0.05) {
-        finish();
+      onProgress(Math.min((recorded + video.currentTime - span.start) / total, 1));
+      if (video.ended || video.currentTime >= Math.min(span.end, video.duration - 0.03) - 0.02) {
+        if (index < spans.length - 1) nextSpan().catch(fail);
+        else finish();
         return;
       }
       frameId = requestAnimationFrame(drawFrame);
@@ -179,9 +248,6 @@ async function recordPlayback(
     };
 
     recorder.start(1000);
-    video.play().then(() => drawFrame()).catch((error: unknown) => {
-      finish();
-      reject(error instanceof Error ? error : new Error('Playback could not start for export.'));
-    });
+    video.play().then(() => drawFrame()).catch(fail);
   });
 }
