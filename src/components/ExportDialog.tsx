@@ -88,13 +88,13 @@ export default function ExportDialog({ title, defaultName, seconds, defaultAsCli
               checked={asClip}
               onChoose={() => setAsClip(true)}
               label="Add to my clips"
-              detail="A new clip in your list. Its halos, drawings and markers can still be changed."
+              detail="A new clip in your list. Its halos, chains, drawings and markers can still be changed."
             />
             <Choice
               checked={!asClip}
               onChoose={() => setAsClip(false)}
               label="Download a video"
-              detail="A file to share, with the halos, drawings and markers in the picture."
+              detail="A file to share, with the halos, chains, drawings and markers in the picture."
             />
             <label className="block pt-2 text-xs text-slate-400">
               Name

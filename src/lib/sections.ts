@@ -1,4 +1,5 @@
 import { REST_OF_CLIP_SECONDS, type ProjectData, type Section, type Span, type TrackPoint } from '@/types';
+import { chainsForPlayers } from '@/lib/chains';
 import { pointAt } from '@/lib/track';
 
 export const MIN_SECTION_SECONDS = 0.2;
@@ -81,13 +82,17 @@ export function projectForSpans(data: ProjectData, spans: Span[]): ProjectData {
   };
   const moment = (time: number) => piecesOf(spans, time, time)[0]?.at;
 
+  const players = data.players.flatMap(place);
+  const newIds = new Map(players.map((player) => [player.id, crypto.randomUUID()]));
+
   return {
-    players: data.players.flatMap(place).map((player) => ({
+    players: players.map((player) => ({
       ...player,
-      id: crypto.randomUUID(),
+      id: newIds.get(player.id)!,
       track: trackForSpans(player.track, spans, player.t),
       lostAt: player.lostAt === undefined ? undefined : moment(player.lostAt),
     })),
+    chains: chainsForPlayers(data.chains, newIds),
     annotations: data.annotations.flatMap(place).map((annotation) => ({ ...annotation, id: crypto.randomUUID() })),
     markers: data.markers.flatMap((marker) => {
       const t = moment(marker.t);

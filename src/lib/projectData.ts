@@ -1,6 +1,7 @@
+import { toChains } from '@/lib/chains';
 import { COLOR_OPTIONS, REST_OF_CLIP_SECONDS, type Player, type Point, type ProjectData, type TrackPoint } from '@/types';
 
-export const EMPTY_PROJECT: ProjectData = { players: [], annotations: [], markers: [], sections: [] };
+export const EMPTY_PROJECT: ProjectData = { players: [], chains: [], annotations: [], markers: [], sections: [] };
 
 type StoredPlayer = Partial<Omit<Player, 'track'>> & { track?: TrackPoint[]; position?: Point };
 
@@ -21,10 +22,12 @@ function toPlayer(value: unknown): Player | null {
 
 export function normalizeProjectData(raw: unknown): ProjectData {
   const data = (raw ?? {}) as Partial<ProjectData>;
+  const players = Array.isArray(data.players)
+    ? data.players.map(toPlayer).filter((player): player is Player => player !== null)
+    : [];
   return {
-    players: Array.isArray(data.players)
-      ? data.players.map(toPlayer).filter((player): player is Player => player !== null)
-      : [],
+    players,
+    chains: toChains(data.chains, players),
     annotations: Array.isArray(data.annotations) ? data.annotations : [],
     markers: Array.isArray(data.markers) ? data.markers : [],
     sections: Array.isArray(data.sections) ? data.sections : [],
