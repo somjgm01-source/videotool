@@ -1,6 +1,6 @@
 # Videotool
 
-Browser-based football video analysis: upload short match clips, follow players automatically, draw lines/arrows/circles/labels, add caption markers and export the annotated video.
+Browser-based football video analysis: upload short match clips, follow players automatically, draw lines/arrows/circles/labels, add caption markers, split a clip and leave sections out, and export the annotated video or a single section.
 
 Originally generated with Bolt.new.
 

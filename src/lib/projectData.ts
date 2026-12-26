@@ -1,6 +1,6 @@
 import { COLOR_OPTIONS, REST_OF_CLIP_SECONDS, type Player, type Point, type ProjectData, type TrackPoint } from '@/types';
 
-export const EMPTY_PROJECT: ProjectData = { players: [], annotations: [], markers: [] };
+export const EMPTY_PROJECT: ProjectData = { players: [], annotations: [], markers: [], sections: [] };
 
 type StoredPlayer = Partial<Omit<Player, 'track'>> & { track?: TrackPoint[]; position?: Point };
 
@@ -27,5 +27,6 @@ export function normalizeProjectData(raw: unknown): ProjectData {
       : [],
     annotations: Array.isArray(data.annotations) ? data.annotations : [],
     markers: Array.isArray(data.markers) ? data.markers : [],
+    sections: Array.isArray(data.sections) ? data.sections : [],
   };
 }

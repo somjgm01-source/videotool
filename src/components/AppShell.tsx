@@ -46,7 +46,7 @@ export default function AppShell({ userId, userEmail, onSignOut }: Props) {
 
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
         {openClip ? (
-          <StudioView key={openClip.id} clip={openClip} onBack={() => setOpenClip(null)} />
+          <StudioView key={openClip.id} userId={userId} clip={openClip} onOpen={setOpenClip} onBack={() => setOpenClip(null)} />
         ) : (
           <ClipLibrary userId={userId} onOpen={setOpenClip} />
         )}

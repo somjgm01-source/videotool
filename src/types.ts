@@ -27,10 +27,16 @@ export type Annotation = {
 
 export type Marker = { id: string; t: number; note: string };
 
+export type Span = { start: number; end: number };
+
+export type Section = Span & { removed: boolean };
+
 export type ProjectData = {
   players: Player[];
   annotations: Annotation[];
   markers: Marker[];
+  // Empty until the clip is split.
+  sections: Section[];
 };
 
 export type Tool = 'view' | 'halo' | ShapeKind;
