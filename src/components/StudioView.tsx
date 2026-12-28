@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowLeft, Download, Loader2 } from 'lucide-react';
 import AnnotationPanel from '@/components/AnnotationPanel';
 import ChainPanel from '@/components/ChainPanel';
+import ColorSwatches from '@/components/ColorSwatches';
 import ExportDialog from '@/components/ExportDialog';
 import PlayerPanel from '@/components/PlayerPanel';
 import SectionBar from '@/components/SectionBar';
@@ -43,6 +44,14 @@ type ExportTarget = { title: string; name: string; spans: Span[]; asClip: boolea
 
 const FRAME_SECONDS = 1 / 30;
 const DRAWING_SECONDS = 4;
+const TOOL_COLOR_LABELS: Record<Exclude<Tool, 'view'>, string> = {
+  halo: 'Halo colour',
+  chain: 'Chain colour',
+  line: 'Line colour',
+  arrow: 'Arrow colour',
+  circle: 'Circle colour',
+  label: 'Label colour',
+};
 
 export default function StudioView({ userId, clip, onOpen, onBack }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -59,12 +68,20 @@ export default function StudioView({ userId, clip, onOpen, onBack }: Props) {
   const [following, setFollowing] = useState<Record<string, number>>({});
   const [relocatingId, setRelocatingId] = useState<string | null>(null);
   const [linkingId, setLinkingId] = useState<string | null>(null);
+  // Null until a colour is chosen: each new halo then gets the next unused one.
+  const [chosenHaloColor, setChosenHaloColor] = useState<string | null>(null);
+  const [drawColor, setDrawColor] = useState(DEFAULT_DRAWING_COLOR);
   const [linkStartId, setLinkStartId] = useState<string | null>(null);
   const controllersRef = useRef(new Map<string, AbortController>());
 
   const linkingChain = data.chains.find((chain) => chain.id === linkingId);
   const linkFromId = linkingChain ? linkingChain.playerIds[linkingChain.playerIds.length - 1] : linkStartId;
   const linkFrom = data.players.find((player) => player.id === linkFromId) ?? null;
+
+  const usedColors = data.players.map((player) => player.color);
+  const haloColor =
+    chosenHaloColor ?? (COLOR_OPTIONS.find((option) => !usedColors.includes(option.value)) ?? COLOR_OPTIONS[0]).value;
+  const toolColor = tool === 'halo' ? haloColor : (linkingChain?.color ?? drawColor);
 
   const duration = clip.duration_seconds;
   const sections = useMemo(() => sectionsOf(data, duration), [data, duration]);
@@ -173,11 +190,10 @@ export default function StudioView({ userId, clip, onOpen, onBack }: Props) {
     }
     const start = await locatePerson(point);
     if (!start) return;
-    const usedColours = data.players.map((player) => player.color);
     const player: Player = {
       id: crypto.randomUUID(),
       name: `Player ${data.players.length + 1}`,
-      color: (COLOR_OPTIONS.find((option) => !usedColours.includes(option.value)) ?? COLOR_OPTIONS[0]).value,
+      color: haloColor,
       t: start.t,
       duration: REST_OF_CLIP_SECONDS,
       track: [start],
@@ -277,6 +293,15 @@ export default function StudioView({ userId, clip, onOpen, onBack }: Props) {
     controllersRef.current.get(id)?.abort();
   }
 
+  function chooseToolColor(color: string) {
+    if (tool === 'halo') {
+      setChosenHaloColor(color);
+      return;
+    }
+    setDrawColor(color);
+    if (linkingChain) updateChain(linkingChain.id, { color });
+  }
+
   function handleDraw(kind: ShapeKind, from: Point, to: Point) {
     const video = videoRef.current;
     if (!video) return;
@@ -285,7 +310,7 @@ export default function StudioView({ userId, clip, onOpen, onBack }: Props) {
       kind,
       t: video.currentTime,
       duration: DRAWING_SECONDS,
-      color: DEFAULT_DRAWING_COLOR,
+      color: drawColor,
       from,
       to,
       text: kind === 'label' ? 'Note' : '',
@@ -308,7 +333,7 @@ export default function StudioView({ userId, clip, onOpen, onBack }: Props) {
     }
     if (playerId === linkFrom.id) return;
     if (!linkingChain) {
-      const chain: Chain = { id: crypto.randomUUID(), playerIds: [linkFrom.id, playerId], color: DEFAULT_DRAWING_COLOR, closed: false };
+      const chain: Chain = { id: crypto.randomUUID(), playerIds: [linkFrom.id, playerId], color: drawColor, closed: false };
       updateData((previous) => ({ ...previous, chains: [...previous.chains, chain] }));
       startLinking(chain.id);
       return;
@@ -452,6 +477,7 @@ export default function StudioView({ userId, clip, onOpen, onBack }: Props) {
               src={src}
               aspectRatio={aspectRatio}
               tool={tool}
+              drawColor={toolColor}
               data={data}
               following={following}
               linkFrom={linkFrom}
@@ -502,6 +528,13 @@ export default function StudioView({ userId, clip, onOpen, onBack }: Props) {
             onTogglePlay={togglePlay}
             onStep={stepFrame}
           />
+
+          {tool !== 'view' && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-3 rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3">
+              <span className="text-xs text-slate-400">{TOOL_COLOR_LABELS[tool]}</span>
+              <ColorSwatches label={TOOL_COLOR_LABELS[tool]} value={toolColor} onChange={chooseToolColor} />
+            </div>
+          )}
 
           <Timeline time={time} duration={duration} markers={data.markers} onSeek={seek} />
           <SectionBar

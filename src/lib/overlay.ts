@@ -1,6 +1,6 @@
 import { linksOf } from '@/lib/chains';
 import { pointAt, type Spot } from '@/lib/track';
-import { DEFAULT_DRAWING_COLOR, type Annotation, type Chain, type Player, type Point, type ProjectData } from '@/types';
+import { type Annotation, type Chain, type Player, type Point, type ProjectData } from '@/types';
 
 const CAPTION_SECONDS = 3;
 const FONT_FAMILY = 'Inter, system-ui, sans-serif';
@@ -10,7 +10,7 @@ export type OverlayOptions = {
   draft: Annotation | null;
   captions: boolean;
   // While linking: the player the next line starts from, and where the pointer is.
-  linking?: { from: Player; to: Point | null };
+  linking?: { from: Player; to: Point | null; color: string };
 };
 
 export type Timed = { t: number; duration: number };
@@ -36,7 +36,7 @@ export function drawOverlay(
   options: OverlayOptions,
 ) {
   for (const chain of data.chains) drawChain(ctx, width, height, time, chain, data.players);
-  if (options.linking) drawLinking(ctx, width, height, time, options.linking.from, options.linking.to);
+  if (options.linking) drawLinking(ctx, width, height, time, options.linking);
   for (const player of data.players) {
     if (isActive(player, time)) drawHalo(ctx, width, height, player, pointAt(player.track, time));
   }
@@ -70,13 +70,14 @@ function drawChain(ctx: CanvasRenderingContext2D, width: number, height: number,
   ctx.restore();
 }
 
-function drawLinking(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, player: Player, pointer: Point | null) {
+function drawLinking(ctx: CanvasRenderingContext2D, width: number, height: number, time: number, linking: NonNullable<OverlayOptions['linking']>) {
+  const { from: player, to: pointer, color } = linking;
   if (!isActive(player, time)) return;
   const centre = pointAt(player.track, time);
   const radius = haloRadius(height);
   const dash = width / 150;
   ctx.save();
-  styleChainLine(ctx, width, DEFAULT_DRAWING_COLOR);
+  styleChainLine(ctx, width, color);
   ctx.setLineDash([dash, dash * 1.5]);
   ctx.beginPath();
   ctx.arc(centre.x * width, centre.y * height, radius * 1.25, 0, Math.PI * 2);
@@ -157,7 +158,7 @@ function drawHalo(
     labelBottom = cy - boxHeight / 2;
   }
 
-  drawPill(ctx, player.name, cx, labelBottom - 8, player.color, '#020617', Math.max(14, width / 90));
+  drawPill(ctx, player.name, cx, labelBottom - 8, player.color, textColorOn(player.color), Math.max(14, width / 90));
 }
 
 function drawAnnotation(ctx: CanvasRenderingContext2D, width: number, height: number, annotation: Annotation) {
@@ -166,7 +167,7 @@ function drawAnnotation(ctx: CanvasRenderingContext2D, width: number, height: nu
   const size = Math.max(14, width / 90);
 
   if (annotation.kind === 'label') {
-    drawPill(ctx, annotation.text || 'Note', from.x, from.y, annotation.color, '#020617', size);
+    drawPill(ctx, annotation.text || 'Note', from.x, from.y, annotation.color, textColorOn(annotation.color), size);
     return;
   }
 
@@ -210,6 +211,12 @@ function drawCaption(ctx: CanvasRenderingContext2D, width: number, height: numbe
     .sort((a, b) => b.t - a.t)[0];
   if (!marker || !marker.note) return;
   drawPill(ctx, marker.note, width / 2, height * 0.94, 'rgba(2, 6, 23, 0.85)', '#f8fafc', Math.max(18, width / 60));
+}
+
+// Dark text on light colours, light text on dark ones. Takes #rrggbb.
+function textColorOn(background: string): string {
+  const [red, green, blue] = [1, 3, 5].map((start) => parseInt(background.slice(start, start + 2), 16));
+  return red * 0.299 + green * 0.587 + blue * 0.114 < 110 ? '#f8fafc' : '#020617';
 }
 
 function drawPill(
