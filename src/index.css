@@ -8,3 +8,12 @@
     font-family: 'Inter', system-ui, -apple-system, sans-serif;
   }
 }
+
+@layer components {
+  .wordmark {
+    font-family: 'Archivo', 'Inter', system-ui, sans-serif;
+    font-stretch: 112%;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+  }
+}
