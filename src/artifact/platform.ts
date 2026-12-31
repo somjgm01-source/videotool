@@ -18,6 +18,8 @@ type Capabilities = {
   assets: Assets;
   db: Db;
   user: { id(): Promise<string | null> };
+  // `app` is only there in the installed desktop app.
+  desktop: { app?: { dock: { setIcon(pngDataUrl: string): Promise<unknown> } } };
   downloads: { save(request: { filename: string; data: Blob }): Promise<unknown> };
 };
 

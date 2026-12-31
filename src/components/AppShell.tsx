@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Film, LogOut } from 'lucide-react';
+import { LogOut } from 'lucide-react';
+import logo from '@/assets/logo.svg';
 import ClipLibrary from '@/components/ClipLibrary';
 import StudioView from '@/components/StudioView';
 import type { Clip } from '@/lib/clips';
@@ -22,10 +23,8 @@ export default function AppShell({ userId, userEmail, onSignOut }: Props) {
             onClick={() => setOpenClip(null)}
             className="flex items-center gap-3 rounded-lg transition hover:opacity-90"
           >
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 ring-1 ring-emerald-400/30">
-              <Film className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-            </span>
-            <span className="text-base font-semibold tracking-tight text-slate-50">Match Lens</span>
+            <img src={logo} alt="" className="h-9 w-9" />
+            <span className="wordmark text-lg text-slate-50">Match Lens</span>
           </button>
 
           <div className="flex items-center gap-3">

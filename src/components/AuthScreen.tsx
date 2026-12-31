@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
-import { Film, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import logo from '@/assets/logo.svg';
 import { supabase } from '@/lib/supabase';
 import { errorMessage } from '@/lib/format';
 
@@ -48,10 +49,8 @@ export default function AuthScreen() {
     <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4 py-12">
       <div className="w-full max-w-sm">
         <div className="mb-8 flex flex-col items-center text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/15 ring-1 ring-emerald-400/30">
-            <Film className="h-6 w-6 text-emerald-400" aria-hidden="true" />
-          </div>
-          <h1 className="mt-4 text-2xl font-semibold tracking-tight text-slate-50">Match Lens</h1>
+          <img src={logo} alt="" className="h-16 w-16" />
+          <h1 className="wordmark mt-4 text-3xl text-slate-50">Match Lens</h1>
           <p className="mt-2 text-sm leading-6 text-slate-400">
             {isSignUp ? 'Create your account to start analysing clips.' : 'Sign in to continue your analysis.'}
           </p>
