@@ -64,5 +64,5 @@ export const DURATION_OPTIONS = [
   { value: REST_OF_CLIP_SECONDS, label: 'Rest of clip' },
 ];
 
-export const MAX_CLIP_SECONDS = 60;
+export const MAX_CLIP_SECONDS = 75;
 export const MAX_CLIP_BYTES = 150 * 1024 * 1024;
