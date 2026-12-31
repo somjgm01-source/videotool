@@ -2,13 +2,15 @@ import { useEffect, useRef, useState, type PointerEvent, type RefObject } from '
 import { dragPatch, playerAt, targetAt, type Target } from '@/lib/hitTest';
 import { paintFrame, type OverlayOptions } from '@/lib/overlay';
 import { shiftTrack } from '@/lib/track';
-import { DEFAULT_DRAWING_COLOR, type Annotation, type Player, type Point, type ProjectData, type ShapeKind, type Tool } from '@/types';
+import { type Annotation, type Player, type Point, type ProjectData, type ShapeKind, type Tool } from '@/types';
 
 type Props = {
   videoRef: RefObject<HTMLVideoElement>;
   src: string;
   aspectRatio: string;
   tool: Tool;
+  // For the line, shape or chain being drawn.
+  drawColor: string;
   data: ProjectData;
   following: Record<string, number>;
   // The player the next line of a chain starts from.
@@ -45,6 +47,7 @@ export default function VideoStage({
   src,
   aspectRatio,
   tool,
+  drawColor,
   data,
   following,
   linkFrom,
@@ -60,11 +63,11 @@ export default function VideoStage({
   const [draft, setDraft] = useState<Draft | null>(null);
   const dragRef = useRef<Drag | null>(null);
   const pointerRef = useRef<Point | null>(null);
-  const latest = useRef({ data, draft, linkFrom });
+  const latest = useRef({ data, draft, linkFrom, drawColor });
 
   useEffect(() => {
-    latest.current = { data, draft, linkFrom };
-  }, [data, draft, linkFrom]);
+    latest.current = { data, draft, linkFrom, drawColor };
+  }, [data, draft, linkFrom, drawColor]);
 
   useEffect(() => {
     let frameId = 0;
@@ -80,9 +83,9 @@ export default function VideoStage({
         const current = latest.current;
         if (ctx && video.readyState >= 2) {
           const options: OverlayOptions = {
-            draft: current.draft ? toDraftAnnotation(current.draft) : null,
+            draft: current.draft ? toDraftAnnotation(current.draft, current.drawColor) : null,
             captions: true,
-            linking: current.linkFrom ? { from: current.linkFrom, to: pointerRef.current } : undefined,
+            linking: current.linkFrom ? { from: current.linkFrom, to: pointerRef.current, color: current.drawColor } : undefined,
           };
           paintFrame(ctx, video, canvas.width, canvas.height, current.data, options);
         }
@@ -207,13 +210,13 @@ export default function VideoStage({
   );
 }
 
-function toDraftAnnotation(draft: Draft): Annotation {
+function toDraftAnnotation(draft: Draft, color: string): Annotation {
   return {
     id: 'draft',
     kind: draft.kind,
     t: 0,
     duration: 0,
-    color: DEFAULT_DRAWING_COLOR,
+    color,
     from: draft.from,
     to: draft.to,
     text: '',

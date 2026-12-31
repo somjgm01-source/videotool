@@ -53,6 +53,15 @@ export const COLOR_OPTIONS = [
   { label: 'White', value: '#f8fafc' },
   { label: 'Green', value: '#34d399' },
   { label: 'Orange', value: '#fb923c' },
+  { label: 'Pink', value: '#f472b6' },
+  { label: 'Light blue', value: '#22d3ee' },
+  { label: 'Lime', value: '#a3e635' },
+  { label: 'Grey', value: '#94a3b8' },
+  { label: 'Brown', value: '#a16207' },
+  { label: 'Dark red', value: '#991b1b' },
+  { label: 'Navy', value: '#1e3a8a' },
+  { label: 'Dark green', value: '#166534' },
+  { label: 'Black', value: '#0f172a' },
 ];
 export const DEFAULT_DRAWING_COLOR = '#f8fafc';
 
